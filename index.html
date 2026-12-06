@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>KID Leads — Leads sem Site</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+<div><div class="logo">KID <span>Leads</span></div><div class="tag">Comércios sem site · com WhatsApp · Joinville e região</div></div>
+<div id="userBox" class="hidden"><span id="userLabel"></span> <button class="secondary small" onclick="logout()">Sair</button></div>
+</header>
+<main>
+
+<section id="gate" class="card">
+<h1>Entrar com sua Key</h1>
+<p>Digite a Key de cliente ou de administrador para acessar a ferramenta. Sem Key válida, o conteúdo fica bloqueado. As Keys valem em qualquer aparelho, porque são verificadas no servidor.</p>
+<label for="keyInput">Key de acesso</label>
+<input id="keyInput" placeholder="Digite sua Key" autocomplete="off">
+<div class="row"><button onclick="login()">Entrar</button></div>
+<p id="gateError" class="error hidden"></p>
+<p class="note">Ainda não tem Key? Peça uma ao administrador do KID Leads.</p>
+</section>
+
+<div id="app" class="hidden">
+<div class="tabs">
+<button id="tabToolBtn" class="active" onclick="showTab('tool')">Buscar Leads</button>
+<button id="tabAdminBtn" class="hidden" onclick="showTab('admin')">Painel Administrativo</button>
+</div>
+
+<section id="tab-tool">
+<div class="card">
+<h2>Buscar leads sem site</h2>
+<div class="grid">
+<div><label>Região / Cidade</label><input id="region" value="Joinville, SC"></div>
+<div><label>Bairro (opcional)</label><input id="neighborhood" placeholder="Ex: Iririú, Floresta, Aventureiro"></div>
+<div><label>Nicho</label><select id="niche">
+<option value="lanchonete">Lanchonete</option><option value="pizzaria">Pizzaria</option><option value="hamburgueria">Hamburgueria</option><option value="restaurante">Restaurante</option><option value="salao">Salão de beleza</option><option value="barbearia">Barbearia</option><option value="petshop">Pet shop</option><option value="academia">Academia</option><option value="loja">Loja de roupas</option><option value="outro">Outro</option>
+</select></div>
+<div><label>Quantidade de leads</label><select id="qty"><option>5</option><option selected>10</option><option>20</option><option>50</option></select></div>
+<div><label>Raio (km)</label><input id="radius" type="number" value="10" min="1" max="50"></div>
+</div>
+<label><input type="checkbox" id="showExcluded" style="width:auto"> Mostrar também os com site / página de pedidos (marcados em vermelho)</label>
+<div class="row"><button id="searchBtn" onclick="searchLeads()">Buscar leads</button></div>
+<p class="note">A busca usa o Google Places no servidor. Sem a chave configurada, a busca mostra um erro — ela não inventa leads de exemplo.</p>
+</div>
+
+<div class="grid" id="stats"></div>
+
+<div class="card">
+<h2>Mensagem de prospecção</h2>
+<p>Use [nome] onde vai o nome do comércio. Ela é preenchida automaticamente em cada lead.</p>
+<textarea id="pitch" rows="4">Olá! Aqui é o Pedro, de Joinville. Percebi que a [nome] ainda não tem um site próprio, e eu crio sites para lanchonetes aparecerem mais no Google, receberem mais pedidos e passarem mais confiança. Quer que eu mostre uma ideia de como ficaria o site de vocês, sem compromisso?</textarea>
+<div class="row"><button class="secondary" onclick="exportCSV()">Exportar CSV</button></div>
+</div>
+
+<div id="results"></div>
+</section>
+
+<section id="tab-admin" class="hidden">
+<div class="card">
+<h2>Painel Administrativo — Keys</h2>
+<p>Só administradores veem esta aba. Crie Keys de cliente para liberar o acesso, e Keys de administrador para outros admins. As Keys ficam no banco de dados e valem em qualquer aparelho.</p>
+<div class="grid" id="keyStats"></div>
+<h2 style="margin-top:18px">Criar nova Key</h2>
+<label>Rótulo (ex: nome do cliente)</label><input id="newLabel" placeholder="Ex: Cliente Maria - Salão">
+<label>Tipo</label><select id="newType"><option value="cliente">Cliente — acesso à busca</option><option value="admin">Administrador — acesso total</option></select>
+<label>Key personalizada (opcional — deixe vazio para gerar uma)</label><input id="newKey" placeholder="Ex: KID-MARIA-2026">
+<div class="row"><button onclick="createKey()">Criar Key</button></div>
+<p id="adminMsg" class="note"></p>
+</div>
+<div class="card">
+<h2>Keys existentes</h2>
+<div id="keyList"></div>
+</div>
+</section>
+</div>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
