@@ -15,8 +15,24 @@ const ORDERING_PLATFORMS = [
   { name: 'aiqfome', domains: ['aiqfome.com.br'] },
 ];
 
+// URL correta do projeto Supabase "KID leads" (endpoint público, NÃO é
+// segredo — aparece no painel do Supabase e num print do Pedro).
+// Correção de erro de digitação: o valor que foi parar na variável
+// SUPABASE_URL do Vercel era "lkzwgqfzfqqtybvdbcsl" (com "vdbcsl"),
+// um host que não existe (NXDOMAIN / ENOTFOUND). O certo, conferido no
+// print do Supabase do Pedro, é "lkzwgqfzfqqtybvdvcsl" ("vdvcsl").
+// Como o Pedro não quer mexer no Vercel, corrigimos aqui, em código:
+// se a variável vier vazia ou com o erro de digitação, usamos a certa.
+const SUPABASE_URL_CORRETA = 'https://lkzwgqfzfqqtybvdvcsl.supabase.co';
+
+function resolveSupabaseUrl() {
+  const env = String(process.env.SUPABASE_URL || '').trim();
+  if (!env || env.includes('vdbcsl')) return SUPABASE_URL_CORRETA;
+  return env;
+}
+
 function getSupabase() {
-  const url = process.env.SUPABASE_URL;
+  const url = resolveSupabaseUrl();
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) return null;
   return createClient(url, key, { auth: { persistSession: false } });
@@ -34,7 +50,7 @@ function sanitizeErrorText(text) {
   // "Caused by: ..."): remover — a causa está na primeira linha.
   t = t.split('\n').filter((l) => !/^\s*at\s/.test(l) && !/^\s*Caused by:/i.test(l)).join(' ');
   t = t.replace(/\s+/g, ' ').trim();
-  for (const v of [process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, process.env.ADMIN_SEED_KEY]) {
+  for (const v of [process.env.SUPABASE_URL, SUPABASE_URL_CORRETA, process.env.SUPABASE_SERVICE_ROLE_KEY, process.env.ADMIN_SEED_KEY]) {
     if (v && v.length >= 8) t = t.split(v).join('[oculto]');
   }
   // Trechos longos no formato de token/JWT (ex.: eyJhbGciOi...): nunca exibir.
