@@ -4,7 +4,9 @@
 // Não há lista de exemplo aqui: a busca é grátis (OpenStreetMap,
 // sem chave). Se o OSM falhar, a rota devolve erro explícito em vez de
 // inventar leads. Nunca há leads falsos nesta rota.
-const { verifyKey, searchPlaces, supabaseErrorResponse, erroBuscaAmigavel } = require('./lib');
+const { verifyKey, searchPlaces, supabaseErrorResponse, erroBuscaAmigavel, isMobileBrazilian } = require('./lib');
+
+const MSG_NENHUM_LEAD = 'Nenhum lead sem site e com WhatsApp encontrado nesta busca – tente outro nicho, bairro ou raio maior';
 
 async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
@@ -25,7 +27,18 @@ async function handler(req, res) {
 
   try {
     const result = await searchPlaces({ region, neighborhood, niche, quantity, radiusKm });
-    return res.json({ ...result, searchedBy: keyRow.label || keyRow.type });
+    // Defesa em profundidade (REGRA DURA): a resposta desta rota só
+    // leva leads sem site E com celular/WhatsApp. Qualquer sem-telefone
+    // ou com-site que chegasse aqui é cortado, sem exceção.
+    const leads = (result.leads || []).filter((l) => l && !l.hasSite && l.phone && isMobileBrazilian(l.displayPhone, l.phone));
+    return res.json({
+      ...result,
+      leads,
+      excluded: [],
+      noPhone: [],
+      message: leads.length ? '' : MSG_NENHUM_LEAD,
+      searchedBy: keyRow.label || keyRow.type,
+    });
   } catch (e) {
     // Busca grátis (OpenStreetMap): falha aqui é da rede/OSM, não de chave paga.
     // NUNCA devolve o erro cru ("Unexpected token '<'...") para a tela do

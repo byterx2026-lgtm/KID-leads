@@ -457,10 +457,31 @@ function leadDeTags({ name, address, rawPhone, phone, displayPhone, website, reg
   };
 }
 
+// REGRA DURA (Pedro, 2026-12-07): todo resultado de busca é SÓ lead
+// SEM site E COM celular/WhatsApp. Sem exceções: sem-telefone e
+// com-site NÃO entram na lista principal — nem na API, nem na tela.
+// Se nenhum lead assim for achado, a lista fica vazia com a mensagem
+// abaixo, e nenhum número é inventado.
+const MSG_NENHUM_LEAD = 'Nenhum lead sem site e com WhatsApp encontrado nesta busca – tente outro nicho, bairro ou raio maior';
+
+function somenteLeadsValidos(resultado) {
+  const leads = (resultado.leads || []).filter((l) => l && !l.hasSite && l.phone && isMobileBrazilian(l.displayPhone, l.phone));
+  return {
+    leads,
+    excluded: [],
+    noPhone: [],
+    totalFound: resultado.totalFound || 0,
+    source: resultado.source || 'openstreetmap',
+    fallback: !!resultado.fallback,
+    aviso: resultado.aviso || '',
+    message: leads.length ? '' : MSG_NENHUM_LEAD,
+  };
+}
+
 // Divide itens (do Overpass ou do Nominatim) em leads com celular,
-// excluídos (com site) e sem-telefone. NENHUM comércio com nome é
-// descartado: quem não tem celular válido vai para noPhone, com o
-// telefone fixo e o site que existirem no mapa.
+// excluídos (com site) e sem-telefone. Uso interno: a API só devolve
+// os leads válidos (ver somenteLeadsValidos) — excluídos e sem-telefone
+// existem só para classificar, nunca vão para a resposta.
 function dividirPorTelefone(itens, region, neighborhood, wanted) {
   const leads = [];
   const excluded = [];
@@ -625,21 +646,24 @@ async function searchPlacesOSM({ region, neighborhood, niche, quantity, radiusKm
       const dividido = dividirPorTelefone(itens, region, neighborhood, wanted);
       const enriquecidos = await enriquecerTelefones(dividido.noPhone, region, quantity);
       const dividido2 = dividirPorTelefone(enriquecidos, region, neighborhood, wanted);
-      return {
+      const merged = {
         leads: dividido.leads.concat(dividido2.leads).slice(0, wanted),
         excluded: dividido.excluded.concat(dividido2.excluded).slice(0, wanted),
         noPhone: dividido2.noPhone,
         totalFound: itens.length,
         source: 'openstreetmap',
         fallback: true,
-        aviso: 'Lista parcial: a busca completa estava indisponível, mostrando comércios encontrados pelo nome — alguns podem estar sem telefone no mapa.',
+        aviso: 'Lista parcial: a busca completa estava indisponível, mostrando comércios encontrados pelo nome.',
       };
+      // REGRA DURA: só leads sem site e com WhatsApp na resposta.
+      return somenteLeadsValidos(merged);
     } catch (e) {
       console.log('Fallback por nome falhou:', erroBuscaAmigavel(e));
       return {
         leads: [], excluded: [], noPhone: [], totalFound: 0,
         source: 'openstreetmap', fallback: true,
         aviso: erroBuscaAmigavel(e),
+        message: MSG_NENHUM_LEAD,
       };
     }
   }
@@ -702,7 +726,9 @@ async function searchPlacesOSM({ region, neighborhood, niche, quantity, radiusKm
     };
   }).filter((it) => it.name);
   const dividido = dividirPorTelefone(itens, region, neighborhood, wanted);
-  return { ...dividido, totalFound: elements.length, source: 'openstreetmap', fallback: false };
+  // REGRA DURA: a resposta só leva leads sem site e com WhatsApp.
+  // Excluídos (com site) e sem-telefone não vão na resposta.
+  return somenteLeadsValidos({ ...dividido, totalFound: elements.length, source: 'openstreetmap', fallback: false });
 }
 
 async function searchPlaces(params) {

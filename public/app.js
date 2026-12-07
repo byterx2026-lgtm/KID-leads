@@ -713,7 +713,8 @@ var totalComWhats = 0;
 var totalEncontrados = 0;
 var totalSemSite = 0;
 var totalComSite = 0;
-var mostrarComSite = true;
+var mostrarComSite = false; // REGRA DURA: com-site nunca entra na lista de leads; o botão fica desligado por padrão.
+var mensagemBuscaVazia = "Nenhum lead sem site e com WhatsApp encontrado nesta busca – tente outro nicho, bairro ou raio maior";
 // De onde veio a lista mostrada: "completa" (Overpass, cidade inteira) ou
 // "emergencia" (busca por nome do Nominatim, parcial). A tela mostra isso
 // num aviso — antes o fallback era silencioso e parecia busca normal.
@@ -819,19 +820,21 @@ el("form-busca").addEventListener("submit", async function (e) {
       return;
     }
     fonteResultados = dados.fallback ? "emergencia" : "completa";
-    var semSite = (dados.leads || []).map(function (s) { return leadDoServidor(s, "srv"); });
-    var comSite = (dados.excluded || []).map(function (s) { return leadDoServidor(s, "srv-exc"); });
-    var semFone = (dados.noPhone || []).map(function (s) { return leadSemTelefoneDoServidor(s); });
+    mensagemBuscaVazia = dados.message || "Nenhum lead sem site e com WhatsApp encontrado nesta busca – tente outro nicho, bairro ou raio maior";
+    // REGRA DURA: a tela só mostra leads SEM site E COM WhatsApp.
+    // O servidor já corta sem-telefone e com-site, mas aqui também
+    // ignoramos qualquer excluded/noPhone que chegasse na resposta —
+    // eles nunca viram card, lista, estatística ou exportação.
+    var semSite = (dados.leads || []).map(function (s) { return leadDoServidor(s, "srv"); })
+      .filter(function (l) { return l.celular && !l.site && !l.plataforma; });
     semSite.sort(porNome);
-    comSite.sort(porNome);
-    semFone.sort(porNome);
     leadsSemSite = semSite.slice(0, quantidade);
-    leadsSemSiteSemWhats = semFone.slice(0, 400);
-    leadsComSite = comSite.slice(0, 400);
-    totalComWhats = semSite.filter(function (l) { return !!l.celular; }).length + comSite.filter(function (l) { return !!l.celular; }).length;
-    totalEncontrados = typeof dados.totalFound === "number" ? dados.totalFound : (semSite.length + comSite.length + semFone.length);
-    totalSemSite = semSite.length + semFone.length;
-    totalComSite = comSite.length;
+    leadsSemSiteSemWhats = [];
+    leadsComSite = [];
+    totalComWhats = leadsSemSite.length;
+    totalEncontrados = typeof dados.totalFound === "number" ? dados.totalFound : leadsSemSite.length;
+    totalSemSite = leadsSemSite.length;
+    totalComSite = 0;
     cobrarBusca();
     statusBox.textContent = "";
     renderizarResultados();
@@ -1205,7 +1208,7 @@ function cartaoLead(lead, grupo) {
   });
   return div;
 }
-function todosLeadsAtuais() { return leadsSemSite.concat(leadsSemSiteSemWhats).concat(leadsComSite); }
+function todosLeadsAtuais() { return leadsSemSite.slice(); }
 function renderizarFavoritos() {
   var box = el("lista-favoritos"); box.innerHTML = "";
   var lista = Object.keys(favoritos).map(function (k) { return favoritos[k]; });
@@ -1302,7 +1305,7 @@ function renderizarResultados() {
   el("stat-com-site").textContent = totalComSite;
   el("stat-total").textContent = totalComWhats;
   el("stat-encontrados").textContent = totalEncontrados;
-  var temAlgo = leadsSemSite.length > 0 || leadsSemSiteSemWhats.length > 0 || leadsComSite.length > 0;
+  var temAlgo = leadsSemSite.length > 0;
   var infoDup = el("info-duplicados");
   if (infoDup) infoDup.textContent = temAlgo ? ("Detector de duplicados: " + jaVistos + " empresa(s) desta lista já tinham aparecido em buscas anteriores e estão marcadas como “Já visto antes”. Dentro desta busca, nomes + telefone repetidos já foram removidos automaticamente.") : "";
   renderizarOportunidades();
@@ -1334,54 +1337,32 @@ function renderizarResultados() {
       banner.appendChild(deNovo);
     } else {
       banner.className = "fonte-ok";
-      banner.textContent = "Lista completa do mapa: " + totalEncontrados + " comércios conferidos um por um, em ordem alfabética. Se algum conhecido não estiver nas listas, confira o nome dele no campo “Conferir um comércio pelo nome”.";
+      banner.textContent = "Lista do mapa: " + totalEncontrados + " comércios conferidos. Aqui só aparecem leads sem site e com WhatsApp.";
     }
     box.appendChild(banner);
   }
   if (!temAlgo) {
     var vazio = document.createElement("div");
     vazio.className = "vazio";
-    vazio.innerHTML = "<h2>Nenhum comércio encontrado aqui</h2>" +
-      "<p>A busca cobriu a região inteira no OpenStreetMap e não achou comércio desse nicho com nome cadastrado. " +
-      "Tente trocar o bairro ou o nicho.</p>" +
+    vazio.innerHTML = "<h2>Nenhum lead sem site e com WhatsApp encontrado</h2>" +
+      "<p>" + escapar(mensagemBuscaVazia) + "</p>" +
       "<p><strong>Não inventamos nenhum comércio:</strong> se não achou, a lista fica vazia mesmo.</p>";
     box.appendChild(vazio);
   }
   var ativosSem = leadsSemSite.filter(function (l) { return statusLeads[l.id] !== "Descartado"; });
-  var ativosSemW = filtrosAv.whats ? [] : leadsSemSiteSemWhats.filter(function (l) { return statusLeads[l.id] !== "Descartado"; });
-  var ativosCom = leadsComSite.filter(function (l) { return statusLeads[l.id] !== "Descartado"; });
   var desc = todosLeadsAtuais().filter(function (l) { return statusLeads[l.id] === "Descartado"; });
   var visSem = ordenarLeads(filtrarPorTipo(ativosSem));
-  var visSemW = ordenarLeads(filtrarPorTipo(ativosSemW));
-  var visCom = ordenarLeads(filtrarPorTipo(ativosCom));
   if (visSem.length > 0) {
     secaoResultados(box,
       "Leads sem site — com WhatsApp (" + visSem.length + ")",
       "Ordenados por potencial de compra. Esses não têm site próprio e têm celular: é só tocar em “Chamar no WhatsApp”.",
       visSem, "lead");
   }
-  if (visSemW.length > 0) {
-    secaoResultados(box,
-      "Sem site — confira o telefone (" + visSemW.length + ")",
-      "Também não têm site, mas o OpenStreetMap só tem o telefone fixo deles, ou nenhum telefone. O número que existe aparece no card; se não tiver, busque no Google antes de chamar.",
-      visSemW, "conferir");
-  }
 
+  // REGRA DURA: sem-telefone e com-site nunca são mostrados como
+  // resultado de busca — nem nesta lista, nem na caixa "excluídos".
   var boxEx = el("excluidos");
   boxEx.innerHTML = "";
-  if (mostrarComSite && visCom.length > 0) {
-    if (filtrosAv.desatualizado) {
-      secaoResultados(boxEx,
-        "Com site — oportunidade de refazer (" + visCom.length + ")",
-        "Filtro 'site desatualizado' ligado: quem já tem site aparece como oportunidade de oferecer um site novo e moderno. Confira o site no card antes de abordar.",
-        visCom, "comsite");
-    } else {
-      secaoResultados(boxEx,
-        "Já têm site — não são leads (" + visCom.length + ")",
-        "Aparecem só pra você conferir: o endereço do site está no card de cada um.",
-        visCom, "comsite");
-    }
-  }
   var boxDesc = el("descartados-box");
   if (boxDesc) {
     boxDesc.innerHTML = "";
@@ -1577,7 +1558,7 @@ if (el("baixar-previa")) el("baixar-previa").addEventListener("click", function 
 if (el("copiar-previa-msg")) el("copiar-previa-msg").addEventListener("click", function (btn) { if (leadPreviaAtual) copiarTexto("Olá! Montei uma prévia de como ficaria o site da " + leadPreviaAtual.nome + ", com telefone, endereço e botão de WhatsApp. Posso te mandar pra você ver? É grátis e sem compromisso.", btn.target); });
 if (el("botao-limpar-historico")) el("botao-limpar-historico").addEventListener("click", function () { historicoContatos = []; salvarHistorico(); renderizarHistorico(); });
 el("botao-csv").addEventListener("click", function () {
-  var lista = leadsSemSite.concat(leadsSemSiteSemWhats).concat(mostrarComSite ? leadsComSite : []);
+  var lista = leadsSemSite.slice();
   if (!lista.length) return;
   var linhas = [["Nome", "Telefone", "Tem site", "Site", "Redes sociais", "Endereço", "Potencial", "Favorito", "Status"]];
   lista.forEach(function (lead) {
@@ -1728,6 +1709,10 @@ async function conferirPeloNome() {
       });
     });
     status.textContent = "";
+    // REGRA DURA (mesma da busca): só mostra o comércio como lead se
+    // ele NÃO tem site E TEM celular/WhatsApp no mapa. Se tem site ou
+    // não tem celular, mostra só o aviso em texto, sem card de lead.
+    var validos = achados.filter(function (l) { return l.celular && !l.temSite && !l.plataforma; });
     if (!achados.length) {
       var p = document.createElement("p");
       p.className = "texto-mudo";
@@ -1735,12 +1720,20 @@ async function conferirPeloNome() {
       box.appendChild(p);
       return;
     }
+    if (!validos.length) {
+      var primeiro = achados[0];
+      var p2 = document.createElement("p");
+      p2.className = "texto-mudo";
+      p2.textContent = "“" + primeiro.nome + "” não é um lead: " + (primeiro.temSite || primeiro.plataforma ? "já tem site ou página de pedidos." : "não tem celular/WhatsApp cadastrado no mapa.") + " Por isso ele não aparece na lista de leads.";
+      box.appendChild(p2);
+      return;
+    }
     var titulo = document.createElement("h3");
-    titulo.textContent = "Resultado da conferência (" + achados.length + ")";
+    titulo.textContent = "Resultado da conferência (" + validos.length + ")";
     box.appendChild(titulo);
     var grade = document.createElement("div");
     grade.className = "resultados-grade";
-    achados.forEach(function (lead) { grade.appendChild(cartaoLead(lead, lead.temSite ? "comsite" : "lead")); });
+    validos.forEach(function (lead) { grade.appendChild(cartaoLead(lead, "lead")); });
     box.appendChild(grade);
   } catch (err) {
     erro.textContent = erroEmPortugues(err);
