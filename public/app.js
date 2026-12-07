@@ -322,6 +322,31 @@ function mostrarErroAdmin(texto) {
   erro.hidden = false;
   el("sucesso-admin").hidden = true;
 }
+// Chaves de cliente sem banco (stateless): o servidor não consegue
+// guardar no Supabase (tabela sem permissão), então a chave criada
+// fica salva também NESTE aparelho (localStorage), para o Pedro ver
+// a lista das chaves que ele já emitiu quando abrir o Admin de novo.
+// A chave em si vale no celular do cliente sem o banco (o servidor
+// valida pelo checksum), mas a LISTA dela só existe neste aparelho
+// até o banco ser liberado.
+var CHAVES_EMITIDAS_LS = "kid_leads_chaves_emitidas";
+function lerChavesEmitidas() {
+  try {
+    var v = JSON.parse(localStorage.getItem(CHAVES_EMITIDAS_LS) || "[]");
+    return Array.isArray(v) ? v : [];
+  } catch (e) { return []; }
+}
+function salvarChavesEmitidas(lista) {
+  try { localStorage.setItem(CHAVES_EMITIDAS_LS, JSON.stringify(lista)); } catch (e) {}
+}
+function guardarChaveEmitida(k) {
+  var lista = lerChavesEmitidas().filter(function (x) { return x.code !== k.code; });
+  lista.push(k);
+  salvarChavesEmitidas(lista);
+}
+function removerChaveEmitida(code) {
+  salvarChavesEmitidas(lerChavesEmitidas().filter(function (x) { return x.code !== code; }));
+}
 async function renderizarChaves() {
   var ul = el("lista-chaves");
   var erro = el("erro-admin");
@@ -358,6 +383,30 @@ async function renderizarChaves() {
       expiresAt: row.expires_at ? Date.parse(row.expires_at) : null
     };
   });
+  // Mescla as chaves stateless emitidas neste aparelho (salvas no
+  // localStorage), que o servidor não guarda no banco: sem isso o
+  // Pedro criaria a chave e ela sumiria da lista ao recarregar.
+  var locais = lerChavesEmitidas().map(function (x) {
+    return {
+      id: x.id || ("stateless:" + x.code),
+      code: String(x.code || "").toUpperCase(),
+      type: x.type || "cliente",
+      label: x.label || "",
+      active: x.active !== false,
+      createdAt: x.createdAt || Date.now(),
+      expiresAt: x.expiresAt || null,
+      stateless: true
+    };
+  });
+  var codigosServidor = {};
+  chavesCriadas.forEach(function (k) { codigosServidor[k.code] = true; });
+  locais.forEach(function (k) { if (k.code && !codigosServidor[k.code]) chavesCriadas.push(k); });
+  // Aviso honesto quando o Admin está no modo sem banco.
+  var avisoEl = el("aviso-chaves-estateless");
+  if (avisoEl) {
+    avisoEl.hidden = !(dados.stateless || locais.length > 0);
+    if (dados.aviso) avisoEl.textContent = dados.aviso;
+  }
   el("sem-chaves").hidden = chavesCriadas.length > 0;
   // Mais recentes primeiro.
   var ordenadas = chavesCriadas.slice().sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
@@ -380,6 +429,12 @@ async function renderizarChaves() {
     seloStatus.className = "selinho " + (expirada ? "selo-expirada" : "selo-ativa");
     seloStatus.textContent = expirada ? "Expirada" : "Ativa";
     info.appendChild(seloStatus);
+    if (k.stateless) {
+      var seloEst = document.createElement("span");
+      seloEst.className = "selinho selo-sem-fone";
+      seloEst.textContent = "Sem banco";
+      info.appendChild(seloEst);
+    }
     var meta = document.createElement("span");
     meta.className = "chave-meta";
     var partes = [];
@@ -405,6 +460,17 @@ async function renderizarChaves() {
         var r = await fetch("/api/keys?id=" + encodeURIComponent(k.id), { method: "PATCH", headers: { "Content-Type": "application/json", "x-api-key": chaveSessaoAtual.code }, body: JSON.stringify({ renewDays: 30 }) });
         var d = null; try { d = await r.json(); } catch (e) {}
         if (!r.ok) { mostrarErroAdmin((d && d.error) || "Não consegui renovar a chave."); renovar.disabled = false; return; }
+        // Chave sem banco: a renovação gera uma NOVA chave (a antiga
+        // continua valendo até expirar). Troca na lista deste aparelho.
+        if (d && d.stateless && d.key && d.key.key) {
+          var novoCodigo = String(d.key.key).toUpperCase();
+          removerChaveEmitida(k.code);
+          guardarChaveEmitida({ id: d.key.id, code: novoCodigo, type: "cliente", label: d.key.label || k.label, createdAt: Date.parse(d.key.created_at || new Date().toISOString()), expiresAt: d.key.expires_at ? Date.parse(d.key.expires_at) : null });
+          await renderizarChaves();
+          mostrarSucessoAdmin("Chave renovada. Use a NOVA chave " + novoCodigo + " — a antiga continua valendo até expirar. " + (d.aviso || ""));
+          renovar.disabled = false;
+          return;
+        }
         if (chaveSessaoAtual && chaveSessaoAtual.code === k.code) { var rv = await validarChaveNoServidor(k.code); if (rv.ok) { chaveSessaoAtual = rv.chave; atualizarChipSessao(); } }
         await renderizarChaves();
         mostrarSucessoAdmin("Chave " + k.code + " renovada por mais 30 dias.");
@@ -430,8 +496,9 @@ async function renderizarChaves() {
           var r = await fetch("/api/keys?id=" + encodeURIComponent(k.id), { method: "DELETE", headers: { "x-api-key": chaveSessaoAtual.code } });
           var d = null; try { d = await r.json(); } catch (e) {}
           if (!r.ok) { mostrarErroAdmin((d && d.error) || "Não consegui excluir a chave."); return; }
+          if (k.stateless) removerChaveEmitida(k.code);
           await renderizarChaves();
-          mostrarSucessoAdmin("Chave " + k.code + " excluída. Ela já não entra mais.");
+          mostrarSucessoAdmin("Chave " + k.code + " excluída da lista." + (d && d.aviso ? " " + d.aviso : " Ela já não entra mais."));
         } catch (e) { mostrarErroAdmin("Não consegui falar com o servidor agora."); }
       });
       var nao = document.createElement("button");
@@ -480,6 +547,11 @@ el("botao-criar-chave").addEventListener("click", async function () {
   if (!resp.ok) { mostrarErroAdmin((dados && dados.error) || "Não consegui criar a chave."); return; }
   var criada = (dados && dados.key) || {};
   var codigoCriado = String(criada.key || chave || "").toUpperCase();
+  // Chave sem banco: guarda também neste aparelho, senão ela some da
+  // lista ao recarregar (o servidor não a guarda no Supabase).
+  if (codigoCriado && (dados.stateless || codigoCriado.indexOf("KID-C-") === 0)) {
+    guardarChaveEmitida({ id: criada.id, code: codigoCriado, type: tipo, label: rotulo, createdAt: Date.parse(criada.created_at || new Date().toISOString()), expiresAt: criada.expires_at ? Date.parse(criada.expires_at) : null });
+  }
   el("nova-chave").value = "";
   el("rotulo-chave").value = "";
   await renderizarChaves();

@@ -2,6 +2,7 @@
 // Não contém nenhuma chave real. Todas as credenciais vêm de variáveis de ambiente.
 // Busca 100% OpenStreetMap (grátis). Não há código de Google Places aqui.
 
+const crypto = require('crypto');
 const { createClient } = require('@supabase/supabase-js');
 
 const ORDERING_PLATFORMS = [
@@ -250,16 +251,129 @@ function adminSeedRow() {
   };
 }
 
+// --- Chaves de cliente sem banco (stateless) ---
+// Criar/listar Keys de cliente no Admin está bloqueado porque a tabela
+// public.keys nega acesso ao service_role (42501, falta o GRANT no
+// Supabase) e o Pedro não consegue fazer o login do GitHub para rodar
+// o GRANT. Em vez de deixar ele sem vender, as chaves de CLIENTE
+// passam a ser "stateless": a própria chave carrega o prazo de
+// validade e um checksum HMAC com o segredo do servidor, então o
+// servidor valida sem consultar nenhuma tabela.
+// Formato: KID-C-<expiração em base36>.<rótulo em hex>-<checksum de 12 hex>
+// Tudo em maiúsculas (a validação normaliza a chave para maiúsculas),
+// então base36 e hex continuam decodificáveis. O rótulo é só um nome
+// para o Pedro identificar o cliente; não é segredo.
+// Segurança: sem o segredo do servidor (SUPABASE_SERVICE_ROLE_KEY,
+// só em variável de ambiente, nunca no código) ninguém forja uma
+// chave — o checksum não bate. Chave vencida é recusada. Chave de
+// ADMIN nunca é stateless: admin continua só pela ADMIN_SEED_KEY /
+// banco. Limite honesto: sem o banco, uma chave stateless NÃO pode
+// ser revogada antes de expirar — só dá para esperar o prazo acabar
+// (o Admin avisa isso). Se o segredo do servidor mudar, as chaves
+// stateless antigas param de valer.
+const PREFIXO_CHAVE_ESTATELESS = 'KID-C-';
+
+function ehChaveEstateless(keyValue) {
+  return normalizarChave(keyValue).startsWith(PREFIXO_CHAVE_ESTATELESS);
+}
+
+// Segredo do servidor para assinar as chaves stateless: o mesmo
+// service_role key do Vercel; se não houver, usa a ADMIN_SEED_KEY
+// (também só em variável de ambiente). Nunca vai para o código nem
+// para nenhuma resposta.
+function segredoEstateless() {
+  return process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.ADMIN_SEED_KEY || '';
+}
+
+function checksumEstateless(payload) {
+  const segredo = segredoEstateless();
+  if (!segredo) return null;
+  return crypto.createHmac('sha256', segredo).update(payload).digest('hex').slice(0, 12).toUpperCase();
+}
+
+// Decodifica o formato KID-C-... e confere o checksum. Devolve
+// { expiraUnix, label, checksumOk } ou null se o formato for inválido.
+function decodificarChaveEstateless(keyValue) {
+  const key = normalizarChave(keyValue);
+  if (!key.startsWith(PREFIXO_CHAVE_ESTATELESS)) return null;
+  const resto = key.slice(PREFIXO_CHAVE_ESTATELESS.length);
+  const m = /^([0-9A-Z]+)\.([0-9A-F]*)-([0-9A-F]{12})$/.exec(resto);
+  if (!m) return null;
+  const payload = `${m[1]}.${m[2]}`;
+  const esperado = checksumEstateless(payload);
+  if (!esperado) return null;
+  const a = Buffer.from(m[3], 'utf8');
+  const b = Buffer.from(esperado, 'utf8');
+  // Comparação em tempo constante para não vazar o checksum.
+  const checksumOk = a.length === b.length && crypto.timingSafeEqual(a, b);
+  const expiraUnix = parseInt(m[1], 36);
+  if (!Number.isFinite(expiraUnix)) return null;
+  let label = '';
+  try { label = Buffer.from(m[2], 'hex').toString('utf8'); } catch (e) { label = ''; }
+  return { expiraUnix, label, checksumOk };
+}
+
+// Gera uma chave de cliente stateless válida por N dias a partir de
+// uma data de expiração exata (usada pela renovação: expiração atual
+// + dias). Devolve a chave ou null se não houver segredo no servidor.
+function gerarChaveEstatelessAte(label, expiresAt) {
+  // Arredonda para cima: sem isso, truncar para segundos tira até 1 s
+  // e uma chave de 30 dias mostrava "29 dias restantes" no login.
+  const expiraUnix = Math.ceil(new Date(expiresAt).getTime() / 1000);
+  if (!Number.isFinite(expiraUnix) || expiraUnix * 1000 <= Date.now()) return null;
+  const payload = `${expiraUnix.toString(36).toUpperCase()}.${Buffer.from(String(label || '').trim(), 'utf8').toString('hex').toUpperCase()}`;
+  const checksum = checksumEstateless(payload);
+  if (!checksum) return null;
+  return `${PREFIXO_CHAVE_ESTATELESS}${payload}-${checksum}`;
+}
+
+// Gera uma chave de cliente stateless válida por durationDays dias
+// a partir de agora. Devolve a chave ou null (duração inválida ou
+// sem segredo no servidor).
+function gerarChaveEstateless(label, durationDays) {
+  const dias = parseInt(durationDays, 10);
+  if (!Number.isInteger(dias) || dias < 1) return null;
+  return gerarChaveEstatelessAte(label, new Date(Date.now() + dias * 86400000));
+}
+
+// Valida uma chave stateless: checksum certo e dentro do prazo.
+// Devolve { ok, type:'cliente', label, expiresAt, daysRemaining }
+// ou null (forjada, malformada ou vencida).
+function verificarChaveEstateless(keyValue) {
+  const d = decodificarChaveEstateless(keyValue);
+  if (!d || !d.checksumOk) return null;
+  if (d.expiraUnix * 1000 <= Date.now()) return null;
+  const expiresAt = new Date(d.expiraUnix * 1000).toISOString();
+  return { ok: true, type: 'cliente', label: d.label, expiresAt, daysRemaining: daysRemaining(expiresAt) };
+}
+
+// Linha no formato do banco (para verifyKey devolver igual às do
+// Supabase). Null se a chave não for uma stateless válida.
+function linhaChaveEstateless(keyValue) {
+  const v = verificarChaveEstateless(keyValue);
+  if (!v) return null;
+  return { key: normalizarChave(keyValue), type: 'cliente', label: v.label, active: true, expires_at: v.expiresAt };
+}
+
 // Valida a Key no Supabase. Rejeita se não existir, se estiver inativa
 // OU se a data de expiração já passou (expires_at <= agora).
 // Lança erro com código SUPABASE_NAO_CONFIGURADO quando o Supabase
 // não foi configurado (sem URL ou sem service_role key).
 // Se a consulta falhar (ex.: permission denied 42501 por falta de
 // GRANT) e a chave for a ADMIN_SEED_KEY, devolve a Key de admin do
-// fallback acima, em vez de lançar o erro.
+// fallback acima, em vez de lançar o erro. Qualquer outra chave
+// devolve null (inválida) nesse caso — o banco não conseguiu validar
+// nada, e o erro cru do banco não pode virar 500 na tela de login.
+// Outros erros (ex.: tabela inexistente) continuam sendo lançados.
 async function verifyKey(keyValue) {
   const key = normalizarChave(keyValue);
   if (!key) return null;
+  // Chave de cliente sem banco (KID-C-...): valida pelo checksum e
+  // pelo prazo, sem tocar no Supabase — é assim que as chaves
+  // criadas no Admin funcionam enquanto a tabela do banco está sem
+  // permissão. Formato certo mas checksum errado = chave forjada:
+  // inválida, sem cair no banco.
+  if (ehChaveEstateless(key)) return linhaChaveEstateless(key);
   const supabase = getSupabase();
   if (!supabase) {
     const e = new Error('Supabase não configurado');
@@ -275,13 +389,21 @@ async function verifyKey(keyValue) {
       .eq('key', key)
       .maybeSingle());
   } catch (e) {
-    // Falha de rede / cliente Supabase: só a Key de admin inicial
-    // tem fallback; qualquer outra chave propaga o erro real.
-    if (shouldFallbackForSeed(e) && matchesAdminSeed(key)) return adminSeedRow();
+    // Falha de rede / cliente Supabase: a Key de admin inicial vale
+    // pelo fallback; qualquer outra chave NÃO pode ser validada no
+    // banco (as stateless já foram checadas antes, no início desta
+    // função) — devolve inválida (401), em vez do erro cru do banco.
+    if (shouldFallbackForSeed(e)) {
+      if (matchesAdminSeed(key)) return adminSeedRow();
+      return null;
+    }
     throw e;
   }
   if (error) {
-    if (shouldFallbackForSeed(error) && matchesAdminSeed(key)) return adminSeedRow();
+    if (shouldFallbackForSeed(error)) {
+      if (matchesAdminSeed(key)) return adminSeedRow();
+      return null;
+    }
     throw error;
   }
   if (!data) return null;
@@ -294,6 +416,12 @@ async function verifyKey(keyValue) {
 async function isKeyExpired(keyValue) {
   const key = normalizarChave(keyValue);
   if (!key) return false;
+  // Stateless: vencida só se o checksum for válido e o prazo passou
+  // (forjada não é "vencida", é inválida).
+  if (ehChaveEstateless(key)) {
+    const d = decodificarChaveEstateless(key);
+    return Boolean(d && d.checksumOk && d.expiraUnix * 1000 <= Date.now());
+  }
   const supabase = getSupabase();
   if (!supabase) return false;
   const { data } = await supabase
@@ -1032,6 +1160,11 @@ module.exports = {
   searchPlacesOSM,
   erroBuscaAmigavel,
   lerJsonSeguro,
+  gerarChaveEstateless,
+  gerarChaveEstatelessAte,
+  verificarChaveEstateless,
+  linhaChaveEstateless,
+  ehChaveEstateless,
   buscarTelefoneNaWeb,
   enriquecerViaWeb,
   extrairCelulares,
