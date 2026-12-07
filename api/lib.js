@@ -732,11 +732,14 @@ function telefoneNaPagina(plano, nome, cidade) {
 // Só vale o telefone do bloco com a MELHOR pontuação para o comércio;
 // em empate, vale o número que mais se repete entre os blocos.
 // Nunca lança: falha de uma fonte só faz tentar a próxima.
-async function buscarTelefoneNumaFonte(nome, regiao, fonte, prazoMs) {
+async function buscarTelefoneNumaFonte(nome, regiao, fonte, prazoMs, comAspas) {
   // Nome entre aspas (frase exata) + região brasileira: sem isso o
   // Bing entendia "Rei do Pastel" como a loja americana REI e o
-  // DuckDuckGo devolvia resultados genéricos.
-  const q = encodeURIComponent(`"${nome}" ${regiao} telefone WhatsApp`);
+  // DuckDuckGo devolvia resultados genéricos. comAspas=false é a
+  // última tentativa no Bing (sem aspas ele acha Instagram/Facebook/
+  // Solutudo que a busca com aspas enterra).
+  const termo = comAspas === false ? `${nome} ${regiao} telefone WhatsApp` : `"${nome}" ${regiao} telefone WhatsApp`;
+  const q = encodeURIComponent(termo);
   const url = fonte === 'duckduckgo'
     ? `https://html.duckduckgo.com/html/?q=${q}&kl=br-pt`
     : `https://www.bing.com/search?q=${q}&mkt=pt-BR&setlang=pt-BR&cc=BR`;
@@ -777,14 +780,25 @@ async function buscarTelefoneNumaFonte(nome, regiao, fonte, prazoMs) {
   }
 }
 
-// Busca o telefone de UM comércio na web: DuckDuckGo primeiro, Bing
-// depois. Devolve { e164, display, fonte } ou null.
+// Bing sem aspas no nome (última tentativa — ver buscarTelefoneNaWeb).
+async function buscarTelefoneNumaFonteSemAspas(nome, regiao, prazoMs) {
+  return buscarTelefoneNumaFonte(nome, regiao, 'bing', prazoMs, false);
+}
+
+// Busca o telefone de UM comércio na web: DuckDuckGo primeiro,
+// Bing depois (com aspas), e Bing sem aspas por último — sem aspas
+// o Bing devolveu resultados relevantes (Instagram/Facebook/
+// Solutudo) que a busca com aspas enterrava com lixo (ex.: x.com).
+// Devolve { e164, display, fonte } ou null.
 async function buscarTelefoneNaWeb(nome, regiao, prazoMs) {
   const ddg = await buscarTelefoneNumaFonte(nome, regiao, 'duckduckgo', prazoMs);
   if (ddg) return { ...ddg, fonte: 'duckduckgo' };
   if (Date.now() > prazoMs) return null;
   const bing = await buscarTelefoneNumaFonte(nome, regiao, 'bing', prazoMs);
   if (bing) return { ...bing, fonte: 'bing' };
+  if (Date.now() > prazoMs) return null;
+  const bing2 = await buscarTelefoneNumaFonteSemAspas(nome, regiao, prazoMs);
+  if (bing2) return { ...bing2, fonte: 'bing' };
   return null;
 }
 
