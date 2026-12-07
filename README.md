@@ -34,11 +34,15 @@ Sem o Passo 1, o login mostra **"Servidor de Keys não configurado"**.
 
 ## O que está nesta pasta
 
-- `index.html`, `styles.css`, `app.js` — o site (login por chave, busca, painel Admin).
-- `api/` — o servidor: `auth.js` (login), `keys.js` (criar/listar/renovar/excluir chaves), `leads.js` (status dos leads), `search.js` (busca), `lib.js` (validação de chave e busca OpenStreetMap).
-- `server.js` — servidor local (Express) e criação da chave de admin inicial.
+- `public/index.html`, `public/styles.css`, `public/app.js` — o site (login por chave, busca, painel Admin). Ficam em `public/` porque na Vercel só o que está em `public/` é servido como arquivo estático pelo CDN.
+- `api/` — o servidor: `auth.js` (login), `keys.js` (criar/listar/renovar/excluir chaves), `leads.js` (status dos leads), `search.js` (busca), `lib.js` (validação de chave e busca OpenStreetMap), `health.js` (GET /api/health), `index.js` (entrada explícita do Express na Vercel).
+- `server.js` — servidor Express (local com `npm run dev` e na Vercel como Function): rotas /api/*, GET / e fallback para index.html.
 - `supabase/schema.sql` — tabelas `keys` (com prazo `expires_at`) e `leads`.
 - `vercel.json`, `package.json`, `.env.example`, `.gitignore` — configuração do deploy.
+
+## Por que o site deu "Cannot GET /" (e como foi corrigido)
+
+Na Vercel, o Express roda como uma única Function e TODAS as requisições chegam a ela — e o `express.static()` é ignorado na Vercel. O site antigo não tinha rota GET / e servia o index.html só pelo `express.static()`, por isso a página inicial devolvia "Cannot GET /". Correção: os arquivos do site foram para `public/` (a Vercel serve pelo CDN), o `server.js` ganhou rota GET / explícita e fallback para index.html, e a chave de admin inicial (ADMIN_SEED_KEY) agora é criada na primeira requisição a /api/* — no serverless não existe "subida do servidor", então sem isso o login de admin nunca funcionaria no deploy.
 
 ## Limites honestos
 
