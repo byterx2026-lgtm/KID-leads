@@ -278,13 +278,24 @@ select { cursor: pointer; appearance: none; background-image: linear-gradient(45
 .botao-fantasma:hover { background: #f1f5f9; }
 
 .botao-whatsapp {
-  background: #1fa855;
+  background: #25D366;
   border: none;
   color: #fff;
   text-align: center;
-  box-shadow: 0 6px 16px rgba(31,168,85,.30);
+  box-shadow: 0 6px 16px rgba(37,211,102,.30);
 }
-.botao-whatsapp:hover { background: #22c55e; box-shadow: 0 10px 22px rgba(31,168,85,.36); }
+.botao-whatsapp:hover { background: #1eb856; box-shadow: 0 10px 22px rgba(37,211,102,.36); }
+/* Botão de WhatsApp do card do lead: sempre o PRIMEIRO botão, grande e em largura total. */
+.lead .botoes .botao-whatsapp-grande {
+  flex: 1 1 100%;
+  width: 100%;
+  min-width: 0;
+  padding: 17px 20px !important;
+  font-size: 17px !important;
+  font-weight: 800;
+  border-radius: 12px !important;
+  background: #25D366;
+}
 .botao-copiar { background: #eef2ff; border-color: #c7d2fe; color: #3730a3; }
 .botao-copiar:hover { background: #e0e7ff; }
 

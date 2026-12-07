@@ -1153,7 +1153,7 @@ function cartaoLead(lead, grupo) {
   botoes.className = "botoes";
   if (lead.celular) {
     var whats = document.createElement("a");
-    whats.className = "botao botao-whatsapp";
+    whats.className = "botao botao-whatsapp botao-whatsapp-grande";
     whats.target = "_blank"; whats.rel = "noopener";
     whats.href = "https://wa.me/55" + lead.celular + "?text=" + encodeURIComponent(mensagemPara(lead));
     whats.textContent = "Chamar no WhatsApp";
