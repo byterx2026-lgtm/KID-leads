@@ -1,5 +1,7 @@
 // Biblioteca compartilhada pelas rotas /api/*
 // Não contém nenhuma chave real. Todas as credenciais vêm de variáveis de ambiente.
+// Busca 100% OpenStreetMap (grátis). Não há código de Google Places aqui.
+
 const { createClient } = require('@supabase/supabase-js');
 
 const ORDERING_PLATFORMS = [
@@ -18,6 +20,24 @@ function getSupabase() {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) return null;
   return createClient(url, key, { auth: { persistSession: false } });
+}
+
+function normalizarChave(valor) {
+  return String(valor || '').trim().toUpperCase();
+}
+
+// Dias inteiros que faltam até a data de expiração (null = sem prazo).
+function daysRemaining(expiresAt) {
+  if (!expiresAt) return null;
+  const ms = new Date(expiresAt).getTime() - Date.now();
+  return Math.floor(ms / 86400000);
+}
+
+// Data de expiração a partir de hoje + N dias.
+function expiresAtFromDays(days) {
+  const n = parseInt(days, 10);
+  if (!n || n < 1) return null;
+  return new Date(Date.now() + n * 86400000).toISOString();
 }
 
 function isMobileBrazilian(displayPhone, e164Phone) {
@@ -49,18 +69,44 @@ function normalizePhone(displayPhone, e164Phone) {
   return { display, e164 };
 }
 
+// Valida a Key no Supabase. Rejeita se não existir, se estiver inativa
+// OU se a data de expiração já passou (expires_at <= agora).
+// Lança erro com código SUPABASE_NAO_CONFIGURADO quando o Supabase
+// não foi configurado (sem URL ou sem service_role key).
 async function verifyKey(keyValue) {
-  if (!keyValue) return null;
+  const key = normalizarChave(keyValue);
+  if (!key) return null;
   const supabase = getSupabase();
-  if (!supabase) throw new Error('SUPABASE_NAO_CONFIGURADO');
+  if (!supabase) {
+    const e = new Error('Supabase não configurado');
+    e.code = 'SUPABASE_NAO_CONFIGURADO';
+    throw e;
+  }
   const { data, error } = await supabase
     .from('keys')
-    .select('key, type, label, active')
-    .eq('key', keyValue)
-    .eq('active', true)
+    .select('key, type, label, active, expires_at')
+    .eq('key', key)
     .maybeSingle();
   if (error) throw error;
-  return data || null;
+  if (!data) return null;
+  if (!data.active) return null;
+  if (data.expires_at && new Date(data.expires_at).getTime() <= Date.now()) return null;
+  return data;
+}
+
+// Verifica se uma Key existe mas está vencida (para a mensagem certa no login).
+async function isKeyExpired(keyValue) {
+  const key = normalizarChave(keyValue);
+  if (!key) return false;
+  const supabase = getSupabase();
+  if (!supabase) return false;
+  const { data } = await supabase
+    .from('keys')
+    .select('expires_at')
+    .eq('key', key)
+    .maybeSingle();
+  if (!data || !data.expires_at) return false;
+  return new Date(data.expires_at).getTime() <= Date.now();
 }
 
 async function requireAdmin(req, res) {
@@ -79,73 +125,170 @@ async function requireAdmin(req, res) {
   return key;
 }
 
-async function searchPlaces({ region, neighborhood, niche, quantity, radiusKm }) {
-  const apiKey = process.env.GOOGLE_PLACES_API_KEY;
-  if (!apiKey) throw new Error('GOOGLE_PLACES_API_KEY_NAO_CONFIGURADA');
+// Busca grátis: OpenStreetMap.
+// Nominatim geocodifica a região e o Overpass lista os comércios perto dela.
+// Limite honesto: o OSM nem sempre tem telefone ou site cadastrado, então
+// muitos resultados são descartados pelo filtro de celular — os que passam
+// são reais, mas a lista costuma ser menor que a do Google Places.
+const OSM_USER_AGENT = 'KID-Leads/2.0 (prospeccao-local Joinville, SC)';
+const NICHE_OSM_FILTERS = {
+  lanchonete: [['amenity', 'fast_food'], ['amenity', 'restaurant'], ['amenity', 'cafe']],
+  pizzaria: [['amenity', 'fast_food', 'pizza'], ['amenity', 'restaurant', 'pizza']],
+  hamburgueria: [['amenity', 'fast_food', 'burger'], ['amenity', 'restaurant', 'burger']],
+  restaurante: [['amenity', 'restaurant']],
+  salao: [['shop', 'hairdresser'], ['shop', 'beauty']],
+  barbearia: [['shop', 'hairdresser']],
+  petshop: [['shop', 'pet']],
+  academia: [['leisure', 'fitness_centre']],
+  loja: [['shop', 'clothes']],
+  loja_roupas: [['shop', 'clothes']],
+  outro: [['amenity', 'fast_food'], ['amenity', 'restaurant'], ['shop', null]],
+};
 
-  const nicheLabel = {
-    lanchonete: 'lanchonete',
-    pizzaria: 'pizzaria',
-    hamburgueria: 'hamburgueria',
-    restaurante: 'restaurante',
-    salao: 'salão de beleza',
-    barbearia: 'barbearia',
-    petshop: 'pet shop',
-    academia: 'academia',
-    loja: 'loja de roupas',
-    outro: 'comércio',
-  }[niche] || 'comércio';
+const NICHE_LABELS = {
+  lanchonete: 'lanchonete',
+  pizzaria: 'pizzaria',
+  hamburgueria: 'hamburgueria',
+  restaurante: 'restaurante',
+  salao: 'salão de beleza',
+  barbearia: 'barbearia',
+  petshop: 'pet shop',
+  academia: 'academia',
+  loja: 'loja de roupas',
+  loja_roupas: 'loja de roupas',
+  outro: 'comércio',
+};
 
-  const textQuery = [nicheLabel, neighborhood, region].filter(Boolean).join(' ');
-  const url = 'https://places.googleapis.com/v1/places:searchText';
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Goog-Api-Key': apiKey,
-      // Campos pedidos à API nova do Places. Não pedir website aqui seria
-      // perder o filtro principal, por isso websiteUri está incluído.
-      'X-Goog-FieldMask': 'places.displayName,places.formattedAddress,places.internationalPhoneNumber,places.websiteUri,places.rating,places.id',
-    },
-    body: JSON.stringify({
-      textQuery,
-      maxResultCount: Math.min(Math.max(parseInt(quantity, 10) || 10, 1), 50),
-      // O raio é aplicado pelo cliente como filtro de exibição; a API nova
-      // usa locationBias quando houver coordenadas. Sem coordenadas, a busca
-      // por texto já é centrada na região informada.
-    }),
-  });
+const OVERPASS_MIRRORS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
+];
 
-  if (!response.ok) {
-    const text = await response.text().catch(() => '');
-    throw new Error(`GOOGLE_PLACES_ERRO_${response.status}: ${text.slice(0, 500)}`);
+// fetch com tempo limite. O fetch do Node 18+ aceita AbortSignal.timeout.
+async function fetchComTempo(url, opcoes, tempoMs) {
+  const limite = tempoMs || 25000;
+  const controle = new AbortController();
+  const timer = setTimeout(() => controle.abort(), limite);
+  try {
+    const resp = await fetch(url, { ...(opcoes || {}), signal: controle.signal });
+    return resp;
+  } finally {
+    clearTimeout(timer);
   }
-  const data = await response.json();
-  const places = data.places || [];
+}
 
+async function geocodeOSM(query) {
+  const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`;
+  const res = await fetchComTempo(url, { headers: { 'User-Agent': OSM_USER_AGENT } });
+  if (!res.ok) throw new Error(`NOMINATIM_ERRO_${res.status}`);
+  const data = await res.json();
+  if (!data.length) throw new Error('REGIAO_NAO_ENCONTRADA_OSM');
+  return { lat: parseFloat(data[0].lat), lon: parseFloat(data[0].lon) };
+}
+
+// Fallback por nome: busca no Nominatim e devolve comércios reais
+// (nome + endereço), SEM telefone — nenhum número é inventado.
+async function searchByName({ region, neighborhood, niche, quantity }) {
+  const rotulo = NICHE_LABELS[niche] || NICHE_LABELS.outro;
+  const texto = [rotulo, neighborhood, region].filter(Boolean).join(' ');
+  const url = `https://nominatim.openstreetmap.org/search?format=json&limit=50&q=${encodeURIComponent(texto)}`;
+  const res = await fetchComTempo(url, { headers: { 'User-Agent': OSM_USER_AGENT } });
+  if (!res.ok) throw new Error(`NOMINATIM_ERRO_${res.status}`);
+  const data = await res.json();
+  const vistos = new Set();
+  const noPhone = [];
+  const wanted = Math.min(Math.max(parseInt(quantity, 10) || 10, 1), 50);
+  for (const item of data || []) {
+    const name = String(item.name || (item.display_name || '').split(',')[0] || '').trim();
+    if (!name) continue;
+    const chave = name.toLowerCase();
+    if (vistos.has(chave)) continue;
+    vistos.add(chave);
+    noPhone.push({ name, address: item.display_name || region });
+    if (noPhone.length >= wanted) break;
+  }
+  return noPhone;
+}
+
+async function searchPlacesOSM({ region, neighborhood, niche, quantity, radiusKm }) {
+  const nicho = niche === 'loja_roupas' ? 'loja' : niche; // normaliza para o filtro do v2
+  const place = [neighborhood, region].filter(Boolean).join(', ');
+  let lat;
+  let lon;
+  let geocodificado = true;
+  try {
+    ({ lat, lon } = await geocodeOSM(place));
+  } catch (e) {
+    geocodificado = false;
+  }
+  if (!geocodificado) {
+    const noPhone = await searchByName({ region, neighborhood, niche: nicho, quantity });
+    return { leads: [], excluded: [], noPhone, totalFound: noPhone.length, source: 'openstreetmap', fallback: true };
+  }
+  const radiusM = Math.min(Math.max((parseInt(radiusKm, 10) || 10) * 1000, 1000), 50000);
+  const filters = NICHE_OSM_FILTERS[nicho] || NICHE_OSM_FILTERS.outro;
+  const clauses = filters.flatMap(([k, v, cuisine]) => {
+    const tag = v ? `["${k}"="${v}"]` : `["${k}"]`;
+    const cui = cuisine ? `["cuisine"~"${cuisine}"]` : '';
+    return [`node${tag}${cui}(around:${radiusM},${lat},${lon});`, `way${tag}${cui}(around:${radiusM},${lat},${lon});`];
+  }).join('\n  ');
+  const query = `[out:json][timeout:25];\n(\n  ${clauses}\n);\nout center 100;`;
+
+  // Tenta os 3 espelhos do Overpass, um por vez, 25 s cada.
+  let data = null;
+  let ultimoErro = null;
+  for (const espelho of OVERPASS_MIRRORS) {
+    try {
+      const res = await fetchComTempo(espelho, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': OSM_USER_AGENT },
+        body: `data=${encodeURIComponent(query)}`,
+      }, 25000);
+      if (!res.ok) { ultimoErro = new Error(`OVERPASS_ERRO_${res.status}`); continue; }
+      const json = await res.json();
+      if (!json || !Array.isArray(json.elements)) { ultimoErro = new Error('OVERPASS_RESPOSTA_INVALIDA'); continue; }
+      data = json;
+      break;
+    } catch (e) {
+      ultimoErro = e;
+      continue;
+    }
+  }
+  if (!data) {
+    // Todos os espelhos falharam: cai no fallback por nome.
+    const noPhone = await searchByName({ region, neighborhood, niche: nicho, quantity });
+    if (noPhone.length) {
+      return { leads: [], excluded: [], noPhone, totalFound: noPhone.length, source: 'openstreetmap', fallback: true };
+    }
+    throw ultimoErro || new Error('OVERPASS_FALHOU');
+  }
+  const elements = data.elements || [];
   const seen = new Set();
   const leads = [];
   const excluded = [];
-
-  for (const p of places) {
-    const name = p.displayName?.text || '';
+  const wanted = Math.min(Math.max(parseInt(quantity, 10) || 10, 1), 50);
+  for (const el of elements) {
+    const tags = el.tags || {};
+    const name = tags.name || '';
     if (!name) continue;
-    const { display, e164 } = normalizePhone(p.internationalPhoneNumber, '');
-    if (!display || !isMobileBrazilian(display, e164)) continue; // descarta fixo / sem telefone
+    const rawPhone = tags['contact:phone'] || tags.phone || tags['contact:mobile'] || '';
+    const firstPhone = String(rawPhone).split(';')[0].trim();
+    const { display, e164 } = normalizePhone(firstPhone, '');
+    if (!display || !isMobileBrazilian(display, e164)) continue;
     const dedupeKey = `${name.toLowerCase()}|${e164}`;
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
-
-    const website = p.websiteUri || '';
+    const website = tags.website || tags['contact:website'] || '';
     const platform = detectOrderingPlatform(website);
     const hasSite = Boolean(website) || Boolean(platform);
     const lead = {
       name,
-      address: p.formattedAddress || '',
+      address: [tags['addr:street'], tags['addr:housenumber'], tags['addr:suburb'] || tags['addr:neighbourhood']].filter(Boolean).join(', ') || region,
       neighborhood: neighborhood || '',
       phone: e164,
       displayPhone: display,
-      rating: p.rating ?? null,
+      rating: null,
       website: website || null,
       orderingPlatform: platform || null,
       hasSite,
@@ -153,9 +296,13 @@ async function searchPlaces({ region, neighborhood, niche, quantity, radiusKm })
     };
     if (hasSite) excluded.push(lead);
     else leads.push(lead);
+    if (leads.length >= wanted && excluded.length >= wanted) break;
   }
+  return { leads: leads.slice(0, wanted), excluded, noPhone: [], totalFound: elements.length, source: 'openstreetmap', fallback: false };
+}
 
-  return { leads, excluded, totalFound: places.length };
+async function searchPlaces(params) {
+  return searchPlacesOSM(params);
 }
 
 module.exports = {
@@ -164,7 +311,12 @@ module.exports = {
   isMobileBrazilian,
   detectOrderingPlatform,
   normalizePhone,
+  normalizarChave,
+  daysRemaining,
+  expiresAtFromDays,
   verifyKey,
+  isKeyExpired,
   requireAdmin,
   searchPlaces,
+  searchPlacesOSM,
 };

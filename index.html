@@ -3,80 +3,184 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>KID Leads — Leads sem Site</title>
+<title>KID Leads — Ache leads sem site</title>
+<meta name="description" content="KID Leads: encontre comércios sem site próprio, com WhatsApp, de graça. Busca com OpenStreetMap, sem pagar nada.">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<header>
-<div><div class="logo">KID <span>Leads</span></div><div class="tag">Comércios sem site · com WhatsApp · Joinville e região</div></div>
-<div id="userBox" class="hidden"><span id="userLabel"></span> <button class="secondary small" onclick="logout()">Sair</button></div>
+<header class="topo">
+  <div class="topo-interno">
+    <div>
+      <h1>KID Leads</h1>
+      <p class="subtitulo">Ache comércios sem site próprio — de graça, com WhatsApp.</p>
+      <div class="hero-pontos"><span>✓ Busca grátis</span><span>✓ Só WhatsApp</span><span>✓ Sem site próprio</span></div>
+    </div>
+    <span class="selo-gratis">100% grátis • Sem Google pago</span>
+  </div>
 </header>
-<main>
 
-<section id="gate" class="card">
-<h1>Entrar com sua Key</h1>
-<p>Digite a Key de cliente ou de administrador para acessar a ferramenta. Sem Key válida, o conteúdo fica bloqueado. As Keys valem em qualquer aparelho, porque são verificadas no servidor.</p>
-<label for="keyInput">Key de acesso</label>
-<input id="keyInput" placeholder="Digite sua Key" autocomplete="off">
-<div class="row"><button onclick="login()">Entrar</button></div>
-<p id="gateError" class="error hidden"></p>
-<p class="note">Ainda não tem Key? Peça uma ao administrador do KID Leads.</p>
-</section>
+<main class="container">
 
-<div id="app" class="hidden">
-<div class="tabs">
-<button id="tabToolBtn" class="active" onclick="showTab('tool')">Buscar Leads</button>
-<button id="tabAdminBtn" class="hidden" onclick="showTab('admin')">Painel Administrativo</button>
-</div>
+  <!-- TELA DA CHAVE -->
+  <section id="tela-chave" class="cartao cartao-chave">
+    <h2>Digite sua chave para entrar</h2>
+    <p class="texto-mudo">Você precisa de uma chave válida para usar a ferramenta.</p>
+    <label for="campo-chave">Chave de acesso</label>
+    <input id="campo-chave" type="text" placeholder="Digite sua chave" autocomplete="off">
+    <p id="validade-chave" class="texto-mudo pequeno" aria-live="polite"></p>
+    <p id="erro-chave" class="erro" hidden>Chave inválida. Confira e tente de novo.</p>
+    <button id="botao-entrar" class="botao botao-principal" type="button">Entrar</button>
+  </section>
 
-<section id="tab-tool">
-<div class="card">
-<h2>Buscar leads sem site</h2>
-<div class="grid">
-<div><label>Região / Cidade</label><input id="region" value="Joinville, SC"></div>
-<div><label>Bairro (opcional)</label><input id="neighborhood" placeholder="Ex: Iririú, Floresta, Aventureiro"></div>
-<div><label>Nicho</label><select id="niche">
-<option value="lanchonete">Lanchonete</option><option value="pizzaria">Pizzaria</option><option value="hamburgueria">Hamburgueria</option><option value="restaurante">Restaurante</option><option value="salao">Salão de beleza</option><option value="barbearia">Barbearia</option><option value="petshop">Pet shop</option><option value="academia">Academia</option><option value="loja">Loja de roupas</option><option value="outro">Outro</option>
-</select></div>
-<div><label>Quantidade de leads</label><select id="qty"><option>5</option><option selected>10</option><option>20</option><option>50</option></select></div>
-<div><label>Raio (km)</label><input id="radius" type="number" value="10" min="1" max="50"></div>
-</div>
-<label><input type="checkbox" id="showExcluded" style="width:auto"> Mostrar também os com site / página de pedidos (marcados em vermelho)</label>
-<div class="row"><button id="searchBtn" onclick="searchLeads()">Buscar leads</button></div>
-<p class="note">A busca usa o Google Places no servidor. Sem a chave configurada, a busca mostra um erro — ela não inventa leads de exemplo.</p>
-</div>
+  <!-- APLICATIVO -->
+  <div id="app" hidden>
+    <p id="selo-chave" class="selo-chave" hidden></p>
 
-<div class="grid" id="stats"></div>
+    <nav class="abas">
+      <button id="aba-buscar" class="aba ativa" type="button">Buscar leads</button>
+      <button id="aba-admin" class="aba" type="button" hidden>Admin</button>
+      <button id="botao-sair" class="aba aba-sair" type="button">Sair</button>
+    </nav>
 
-<div class="card">
-<h2>Mensagem de prospecção</h2>
-<p>Use [nome] onde vai o nome do comércio. Ela é preenchida automaticamente em cada lead.</p>
-<textarea id="pitch" rows="4">Olá! Aqui é o Pedro, de Joinville. Percebi que a [nome] ainda não tem um site próprio, e eu crio sites para lanchonetes aparecerem mais no Google, receberem mais pedidos e passarem mais confiança. Quer que eu mostre uma ideia de como ficaria o site de vocês, sem compromisso?</textarea>
-<div class="row"><button class="secondary" onclick="exportCSV()">Exportar CSV</button></div>
-</div>
+    <!-- BUSCA -->
+    <section id="painel-buscar">
+      <form id="form-busca" class="cartao">
+        <h2>Buscar leads</h2>
+        <div class="grade-form">
+          <div class="campo">
+            <label for="regiao">Região / Cidade *</label>
+            <input id="regiao" type="text" value="Joinville, SC" required>
+          </div>
+          <div class="campo">
+            <label for="bairro">Bairro (opcional)</label>
+            <input id="bairro" type="text" placeholder="Ex.: Centro, América, Aventureiro">
+          </div>
+          <div class="campo">
+            <label for="nicho">Nicho *</label>
+            <select id="nicho">
+              <option value="lanchonete">Lanchonete</option>
+              <option value="pizzaria">Pizzaria</option>
+              <option value="hamburgueria">Hamburgueria</option>
+              <option value="restaurante">Restaurante</option>
+              <option value="salao">Salão de beleza</option>
+              <option value="barbearia">Barbearia</option>
+              <option value="petshop">Petshop</option>
+              <option value="academia">Academia</option>
+              <option value="loja_roupas">Loja de roupas</option>
+              <option value="outro">Outro comércio</option>
+            </select>
+          </div>
+          <div class="campo">
+            <label for="quantidade">Quantidade</label>
+            <select id="quantidade">
+              <option value="5">5 leads</option>
+              <option value="10" selected>10 leads</option>
+              <option value="20">20 leads</option>
+              <option value="50">50 leads</option>
+            </select>
+          </div>
+          <div class="campo">
+            <label for="raio">Raio da busca (km)</label>
+            <select id="raio">
+              <option value="3000">3 km</option>
+              <option value="5000" selected>5 km</option>
+              <option value="10000">10 km</option>
+              <option value="20000">20 km</option>
+            </select>
+          </div>
+        </div>
 
-<div id="results"></div>
-</section>
+        <label class="linha-check">
+          <input id="mostrar-com-site" type="checkbox">
+          Mostrar também os com site (só para conferir — eles não são leads)
+        </label>
 
-<section id="tab-admin" class="hidden">
-<div class="card">
-<h2>Painel Administrativo — Keys</h2>
-<p>Só administradores veem esta aba. Crie Keys de cliente para liberar o acesso, e Keys de administrador para outros admins. As Keys ficam no banco de dados e valem em qualquer aparelho.</p>
-<div class="grid" id="keyStats"></div>
-<h2 style="margin-top:18px">Criar nova Key</h2>
-<label>Rótulo (ex: nome do cliente)</label><input id="newLabel" placeholder="Ex: Cliente Maria - Salão">
-<label>Tipo</label><select id="newType"><option value="cliente">Cliente — acesso à busca</option><option value="admin">Administrador — acesso total</option></select>
-<label>Key personalizada (opcional — deixe vazio para gerar uma)</label><input id="newKey" placeholder="Ex: KID-MARIA-2026">
-<div class="row"><button onclick="createKey()">Criar Key</button></div>
-<p id="adminMsg" class="note"></p>
-</div>
-<div class="card">
-<h2>Keys existentes</h2>
-<div id="keyList"></div>
-</div>
-</section>
-</div>
+        <button id="botao-buscar" class="botao botao-principal" type="submit">Buscar leads grátis</button>
+        <p id="status-busca" class="texto-mudo" aria-live="polite"></p>
+        <p id="erro-busca" class="erro" hidden></p>
+      </form>
+
+      <section class="cartao">
+        <h2>Sua mensagem de abordagem</h2>
+        <p class="texto-mudo">Use <strong>[nome]</strong> onde vai o nome do comércio. O botão de WhatsApp de cada lead já usa essa mensagem.</p>
+        <textarea id="pitch" rows="4">Olá! Aqui é o Pedro, de Joinville. Vi que a [nome] ainda não tem site próprio — e hoje quem procura lanche no Google acaba pedindo no concorrente que aparece primeiro. Eu crio um site simples pra lanchonete, com cardápio, botão de WhatsApp e pedido direto. Quer que eu monte uma prévia grátis pra você ver como ficaria, sem compromisso?</textarea>
+        <p class="texto-mudo pequeno">Dica: antes de enviar, confira se o número é mesmo do comércio.</p>
+      </section>
+
+      <section id="estatisticas" class="estatisticas" hidden>
+        <div class="estatistica"><strong id="stat-sem-site">0</strong><span>sem site</span></div>
+        <div class="estatistica"><strong id="stat-com-site">0</strong><span>com site (excluídos)</span></div>
+        <div class="estatistica"><strong id="stat-total">0</strong><span>com WhatsApp encontrados</span></div>
+        <div class="estatistica"><strong>OpenStreetMap</strong><span>fonte grátis da busca</span></div>
+      </section>
+
+      <div id="acoes-resultados" class="acoes" hidden>
+        <button id="botao-csv" class="botao" type="button">Exportar CSV</button>
+        <button id="botao-limpar" class="botao botao-fantasma" type="button">Limpar resultados</button>
+      </div>
+
+      <section id="resultados" aria-live="polite"></section>
+      <section id="excluidos" aria-live="polite"></section>
+    </section>
+
+    <!-- ADMIN -->
+    <section id="painel-admin" class="cartao" hidden>
+      <h2>Admin — Chaves de acesso</h2>
+      <p class="texto-mudo">Crie chaves para seus clientes. Cada chave vale em qualquer aparelho depois do deploy com o servidor configurado.</p>
+      <div class="grade-form">
+        <div class="campo">
+          <label for="nome-cliente">Nome do cliente</label>
+          <input id="nome-cliente" type="text" placeholder="Ex.: Maria — Lanchonete da Maria">
+        </div>
+        <div class="campo">
+          <label for="tipo-chave">Tipo da chave</label>
+          <select id="tipo-chave">
+            <option value="cliente">Cliente</option>
+            <option value="admin">Admin</option>
+          </select>
+        </div>
+        <div class="campo">
+          <label for="duracao-chave">Duração</label>
+          <select id="duracao-chave">
+            <option value="7">7 dias</option>
+            <option value="30" selected>30 dias</option>
+            <option value="90">90 dias</option>
+            <option value="365">365 dias</option>
+            <option value="personalizado">Personalizado</option>
+          </select>
+        </div>
+        <div class="campo" id="campo-dias-personalizado" hidden>
+          <label for="dias-personalizado">Dias (personalizado)</label>
+          <input id="dias-personalizado" type="number" min="1" max="3650" placeholder="Ex.: 14">
+        </div>
+        <div class="campo">
+          <label for="nova-chave">Nova chave</label>
+          <input id="nova-chave" type="text" placeholder="Deixe em branco para gerar automática">
+        </div>
+        <div class="campo campo-botao">
+          <button id="botao-gerar-chave" class="botao" type="button">Gerar chave automática</button>
+          <button id="botao-criar-chave" class="botao botao-principal" type="button">Criar chave</button>
+        </div>
+      </div>
+      <p id="erro-admin" class="erro" hidden></p>
+      <h3>Chaves criadas</h3>
+      <ul id="lista-chaves" class="lista-chaves"></ul>
+      <p id="sem-chaves" class="texto-mudo">Nenhuma chave criada ainda.</p>
+      <div id="confirmar-excluir" class="aviso" hidden>
+        <p>Excluir a chave <strong id="chave-para-excluir"></strong>? Ela para de funcionar na hora.</p>
+        <button id="botao-confirmar-excluir" class="botao mini" type="button">Sim, excluir</button>
+        <button id="botao-cancelar-excluir" class="botao mini botao-fantasma" type="button">Cancelar</button>
+      </div>
+    </section>
+
+  </div>
 </main>
+
+<footer class="rodape">
+  <p>KID Leads • Busca grátis com OpenStreetMap (Nominatim + Overpass) • Sem Google pago, sem mensalidade.</p>
+  <p class="texto-mudo pequeno">O OpenStreetMap nem sempre tem o telefone do comércio — por isso algumas listas ficam menores que no Google. Confira o número antes de enviar a mensagem.</p>
+</footer>
+
 <script src="app.js"></script>
 </body>
 </html>

@@ -1,8 +1,9 @@
 // POST /api/search
 // Corpo: { key, region, neighborhood, niche, quantity, radiusKm }
 // A Key é validada no Supabase antes de qualquer busca.
-// Não há lista de exemplo aqui: sem Google Places configurado, a rota
-// devolve erro explícito em vez de inventar leads.
+// Não há lista de exemplo aqui: a busca é grátis (OpenStreetMap,
+// sem chave). Se o OSM falhar, a rota devolve erro explícito em vez de
+// inventar leads. Nunca há leads falsos nesta rota.
 const { verifyKey, searchPlaces } = require('./lib');
 
 async function handler(req, res) {
@@ -16,16 +17,14 @@ async function handler(req, res) {
   } catch (e) {
     return res.status(500).json({ error: 'Servidor de Keys não configurado. Configure SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY.' });
   }
-  if (!keyRow) return res.status(401).json({ error: 'Key inválida ou inativa.' });
+  if (!keyRow) return res.status(401).json({ error: 'Key inválida, inativa ou expirada.' });
 
   try {
     const result = await searchPlaces({ region, neighborhood, niche, quantity, radiusKm });
     return res.json({ ...result, searchedBy: keyRow.label || keyRow.type });
   } catch (e) {
-    if (String(e.message).includes('GOOGLE_PLACES_API_KEY')) {
-      return res.status(500).json({ error: 'Busca real não configurada: falta a chave GOOGLE_PLACES_API_KEY no servidor.' });
-    }
-    return res.status(502).json({ error: `Falha na busca no Google Places: ${e.message}` });
+    // Busca grátis (OpenStreetMap): falha aqui é da rede/OSM, não de chave paga.
+    return res.status(502).json({ error: `Falha na busca grátis (OpenStreetMap): ${e.message}` });
   }
 }
 

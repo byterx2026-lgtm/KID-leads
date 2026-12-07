@@ -14,7 +14,7 @@ async function handler(req, res) {
   } catch (e) {
     return res.status(500).json({ error: 'Servidor de Keys não configurado.' });
   }
-  if (!keyRow) return res.status(401).json({ error: 'Key inválida ou inativa.' });
+  if (!keyRow) return res.status(401).json({ error: 'Key inválida, inativa ou expirada.' });
   const supabase = getSupabase();
   if (!supabase) return res.status(500).json({ error: 'Supabase não configurado.' });
 

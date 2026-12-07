@@ -9,8 +9,12 @@ create table if not exists public.keys (
   type text not null check (type in ('cliente', 'admin')),
   label text not null default 'Sem rótulo',
   active boolean not null default true,
+  expires_at timestamptz,
   created_at timestamptz not null default now()
 );
+
+-- Se a tabela já existia sem expires_at (versão anterior), adiciona a coluna.
+alter table public.keys add column if not exists expires_at timestamptz;
 
 create table if not exists public.leads (
   id uuid primary key default gen_random_uuid(),
@@ -24,8 +28,9 @@ create table if not exists public.leads (
   updated_at timestamptz not null default now()
 );
 
--- Índices úteis para a busca por telefone e por status.
+-- Índices úteis para a busca por telefone, por status e por expiração.
 create index if not exists keys_active_idx on public.keys (active);
+create index if not exists keys_expires_at_idx on public.keys (expires_at);
 create index if not exists leads_status_idx on public.leads (status);
 
 -- RLS (Row Level Security):
