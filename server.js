@@ -23,7 +23,7 @@
 const fs = require('fs');
 const path = require('path');
 const express = require('express');
-const { getSupabase, expiresAtFromDays } = require('./api/lib');
+const { ensureAdminSeed } = require('./api/lib');
 const auth = require('./api/auth');
 const search = require('./api/search');
 const keys = require('./api/keys');
@@ -50,8 +50,15 @@ function adapt(handler) {
 // No serverless não há "subida do servidor": garante a chave de admin
 // inicial antes da primeira rota de API — o login depende dela.
 // (Precisa ficar ANTES das rotas /api/*, senão o Express responde antes.)
+// Atenção: na Vercel, /api/auth etc. são funções isoladas (api/*.js) e
+// NÃO passam por este middleware — por isso api/auth.js também chama
+// ensureAdminSeed() diretamente. A seed é idempotente e compartilhada
+// (api/lib.js), então rodar nos dois caminhos é seguro.
 app.use('/api', (req, res, next) => {
-  seedAdminKeyOnce().then(() => next(), () => next());
+  ensureAdminSeed().then((r) => {
+    if (r && r.error) console.error('Seed da Key de admin falhou:', r.error);
+    next();
+  }, () => next());
 });
 
 app.post('/api/auth', adapt(auth));
@@ -92,38 +99,15 @@ app.use((err, req, res, next) => {
   res.status(500).send('Erro interno do servidor.');
 });
 
-async function seedAdminKey() {
-  // Cria a Key de admin inicial (ADMIN_SEED_KEY) apenas se ainda não
-  // existir nenhuma Key de admin no banco. Depois disso, crie e gerencie
-  // Keys pelo painel administrativo e apague/rotacione a seed se quiser.
-  // A chave de admin inicial vale 365 dias.
-  const seed = process.env.ADMIN_SEED_KEY;
-  if (!seed) return;
-  const supabase = getSupabase();
-  if (!supabase) return;
-  const { data } = await supabase.from('keys').select('id').eq('type', 'admin').limit(1);
-  if (data && data.length) return;
-  await supabase.from('keys').insert({
-    key: String(seed).trim().toUpperCase(),
-    type: 'admin',
-    label: 'Admin principal',
-    active: true,
-    expires_at: expiresAtFromDays(365),
-  });
-  console.log('Key de admin inicial criada no banco (a partir de ADMIN_SEED_KEY).');
-}
-
-// A seed roda no máximo uma vez por processo. Se falhar (ex.: Supabase
-// fora do ar no cold start), tenta de novo na próxima requisição.
-let seedPromise = null;
-function seedAdminKeyOnce() {
-  if (!seedPromise) {
-    seedPromise = seedAdminKey().catch((e) => {
-      seedPromise = null;
-      console.error('Falha ao verificar Key de admin inicial:', e.message);
-    });
-  }
-  return seedPromise;
+// Seed compartilhada (api/lib.js): cria a Key de admin inicial
+// (ADMIN_SEED_KEY, 365 dias) apenas se ainda não existir nenhuma Key de
+// admin. A versão antiga daqui ignorava o erro do insert
+// (não checava { error } do Supabase), então uma falha de seed era
+// silenciosa — agora o erro real é verificado e registrado em lib.js.
+async function seedAdminKeyOnce() {
+  const r = await ensureAdminSeed();
+  if (r && r.error) console.error('Falha ao verificar Key de admin inicial:', r.error);
+  return r;
 }
 
 // Exporta o app para a Vercel (que o invoca por requisição) e para

@@ -22,6 +22,88 @@ function getSupabase() {
   return createClient(url, key, { auth: { persistSession: false } });
 }
 
+// --- Diagnóstico de erros do Supabase (sem vazar credenciais) ---
+// Erros do Supabase (ex.: JWT inválido, tabela inexistente, rede) NÃO
+// podem ser devolvidos como "Servidor não configurado": isso esconde a
+// causa real. Estas funções formatam a mensagem real, removendo qualquer
+// valor que pareça credencial (URL, service_role, ADMIN_SEED_KEY ou
+// trechos longos no formato de token/JWT) antes de devolver ao cliente.
+function sanitizeErrorText(text) {
+  let t = String(text || '');
+  // Erros de rede do Node trazem pilha de execução (linhas "at ..." e
+  // "Caused by: ..."): remover — a causa está na primeira linha.
+  t = t.split('\n').filter((l) => !/^\s*at\s/.test(l) && !/^\s*Caused by:/i.test(l)).join(' ');
+  t = t.replace(/\s+/g, ' ').trim();
+  for (const v of [process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, process.env.ADMIN_SEED_KEY]) {
+    if (v && v.length >= 8) t = t.split(v).join('[oculto]');
+  }
+  // Trechos longos no formato de token/JWT (ex.: eyJhbGciOi...): nunca exibir.
+  t = t.replace(/[A-Za-z0-9_-]{32,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, '[token oculto]');
+  t = t.replace(/sb_(secret|publishable)_[A-Za-z0-9_-]+/g, '[token oculto]');
+  return t.slice(0, 300);
+}
+
+function describeSupabaseError(e) {
+  if (!e) return { message: 'Erro desconhecido no Supabase.', code: null, details: null, hint: null };
+  return {
+    message: sanitizeErrorText(e.message || e.msg || String(e)),
+    code: e.code ? sanitizeErrorText(String(e.code)) : (e.status ? String(e.status) : null),
+    details: e.details ? sanitizeErrorText(e.details) : null,
+    hint: e.hint ? sanitizeErrorText(e.hint) : null,
+  };
+}
+
+// Corpo de resposta 500 com a mensagem REAL do Supabase, já higienizada.
+function supabaseErrorResponse(e) {
+  const d = describeSupabaseError(e);
+  const parts = [d.message];
+  if (d.details) parts.push(`Detalhes: ${d.details}`);
+  if (d.hint) parts.push(`Dica: ${d.hint}`);
+  const body = { error: `Erro no Supabase: ${parts.join(' ')}` };
+  if (d.code) body.code = d.code;
+  return body;
+}
+
+// Cria a Key de admin inicial (ADMIN_SEED_KEY) se ainda não existir
+// nenhuma Key de admin no banco. Idempotente e compartilhada: roda tanto
+// no Express (server.js, via middleware /api) quanto nas funções
+// serverless isoladas da Vercel (api/auth.js, api/keys.js), que NÃO
+// passam pelo middleware do Express — sem isso, no deploy a seed nunca
+// rodava e a Key de admin não existia no banco.
+// Devolve { seeded } ou { seeded: false, error } — nunca joga a
+// credencial no erro e nunca lança (o chamador decide o que fazer).
+// Se falhar por erro real do Supabase, permite nova tentativa na
+// próxima requisição (o cache por processo é limpo nesse caso).
+let seedPromise = null;
+async function ensureAdminSeed() {
+  if (seedPromise) return seedPromise;
+  seedPromise = (async () => {
+    const seed = process.env.ADMIN_SEED_KEY;
+    const supabase = getSupabase();
+    if (!seed) return { seeded: false, reason: 'ADMIN_SEED_KEY não definida' };
+    if (!supabase) return { seeded: false, reason: 'Supabase não configurado' };
+    try {
+      const { data, error } = await supabase.from('keys').select('id').eq('type', 'admin').limit(1);
+      if (error) return { seeded: false, error: describeSupabaseError(error) };
+      if (data && data.length) return { seeded: false, reason: 'admin já existe' };
+      const { error: insErr } = await supabase.from('keys').insert({
+        key: String(seed).trim().toUpperCase(),
+        type: 'admin',
+        label: 'Admin principal',
+        active: true,
+        expires_at: expiresAtFromDays(365),
+      });
+      if (insErr) return { seeded: false, error: describeSupabaseError(insErr) };
+      console.log('Key de admin inicial criada no banco (a partir de ADMIN_SEED_KEY).');
+      return { seeded: true };
+    } catch (e) {
+      return { seeded: false, error: describeSupabaseError(e) };
+    }
+  })();
+  seedPromise.then((r) => { if (r && r.error) seedPromise = null; }).catch(() => { seedPromise = null; });
+  return seedPromise;
+}
+
 function normalizarChave(valor) {
   return String(valor || '').trim().toUpperCase();
 }
@@ -115,7 +197,13 @@ async function requireAdmin(req, res) {
   try {
     key = await verifyKey(keyValue);
   } catch (e) {
-    res.status(500).json({ error: 'Servidor de Keys não configurado. Configure SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY.' });
+    if (e && e.code === 'SUPABASE_NAO_CONFIGURADO') {
+      res.status(500).json({ error: 'Servidor de Keys não configurado. Configure SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY.' });
+    } else {
+      // Erro real do Supabase (ex.: JWT inválido, tabela inexistente):
+      // mostrar a causa, nunca a mensagem genérica de "não configurado".
+      res.status(500).json(supabaseErrorResponse(e));
+    }
     return null;
   }
   if (!key || key.type !== 'admin') {
@@ -308,6 +396,10 @@ async function searchPlaces(params) {
 module.exports = {
   ORDERING_PLATFORMS,
   getSupabase,
+  sanitizeErrorText,
+  describeSupabaseError,
+  supabaseErrorResponse,
+  ensureAdminSeed,
   isMobileBrazilian,
   detectOrderingPlatform,
   normalizePhone,

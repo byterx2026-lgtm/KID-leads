@@ -3,7 +3,7 @@
 // GET  /api/leads?key=... lista os status salvos por telefone.
 // O status também fica visível na tela imediatamente; o banco é a fonte
 // compartilhada entre dispositivos.
-const { getSupabase, verifyKey } = require('./lib');
+const { getSupabase, verifyKey, describeSupabaseError } = require('./lib');
 
 const VALID = ['Novo', 'Mensagem enviada', 'Respondeu', 'Interessado', 'Cliente', 'Descartado'];
 
@@ -12,7 +12,11 @@ async function handler(req, res) {
   try {
     keyRow = await verifyKey(req.body?.key || req.query?.key);
   } catch (e) {
-    return res.status(500).json({ error: 'Servidor de Keys não configurado.' });
+    if (e && e.code === 'SUPABASE_NAO_CONFIGURADO') {
+      return res.status(500).json({ error: 'Servidor de Keys não configurado.' });
+    }
+    const d = describeSupabaseError(e);
+    return res.status(500).json({ error: `Erro no Supabase: ${d.message}`, code: d.code || undefined });
   }
   if (!keyRow) return res.status(401).json({ error: 'Key inválida, inativa ou expirada.' });
   const supabase = getSupabase();

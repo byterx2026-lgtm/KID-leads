@@ -4,7 +4,7 @@
 // Não há lista de exemplo aqui: a busca é grátis (OpenStreetMap,
 // sem chave). Se o OSM falhar, a rota devolve erro explícito em vez de
 // inventar leads. Nunca há leads falsos nesta rota.
-const { verifyKey, searchPlaces } = require('./lib');
+const { verifyKey, searchPlaces, describeSupabaseError } = require('./lib');
 
 async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
@@ -15,7 +15,11 @@ async function handler(req, res) {
   try {
     keyRow = await verifyKey(key);
   } catch (e) {
-    return res.status(500).json({ error: 'Servidor de Keys não configurado. Configure SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY.' });
+    if (e && e.code === 'SUPABASE_NAO_CONFIGURADO') {
+      return res.status(500).json({ error: 'Servidor de Keys não configurado. Configure SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY.' });
+    }
+    const d = describeSupabaseError(e);
+    return res.status(500).json({ error: `Erro no Supabase: ${d.message}`, code: d.code || undefined });
   }
   if (!keyRow) return res.status(401).json({ error: 'Key inválida, inativa ou expirada.' });
 
