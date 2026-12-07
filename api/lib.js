@@ -153,12 +153,17 @@ function expiresAtFromDays(days) {
   return new Date(Date.now() + n * 86400000).toISOString();
 }
 
+const DDDS_BRASIL = new Set([11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 24, 27, 28, 31, 32, 33, 34, 35, 37, 38, 41, 42, 43, 44, 45, 46, 47, 48, 49, 51, 53, 54, 55, 61, 62, 63, 64, 65, 66, 67, 68, 69, 71, 73, 74, 75, 77, 79, 81, 82, 83, 84, 85, 86, 87, 88, 89, 91, 92, 93, 94, 95, 96, 97, 98, 99]);
+
 function isMobileBrazilian(displayPhone, e164Phone) {
-  // Celular brasileiro: DDD (2 dígitos) + 9 + 8 dígitos.
+  // Celular brasileiro: DDD válido (2 dígitos) + 9 + 8 dígitos.
   // Ex.: +55 47 9XXXX-XXXX -> e164 com 13 dígitos
+  // O DDD tem que existir de verdade: sem isso, um número como
+  // "02 95733-2601" (DDD 02 não existe) passava no regex antigo.
   const digits = String(e164Phone || displayPhone || '').replace(/\D/g, '');
   const local = digits.startsWith('55') ? digits.slice(2) : digits;
-  return /^(\d{2})9\d{8}$/.test(local);
+  const m = /^(\d{2})9\d{8}$/.exec(local);
+  return Boolean(m) && DDDS_BRASIL.has(parseInt(m[1], 10));
 }
 
 function detectOrderingPlatform(website) {
@@ -322,11 +327,15 @@ async function requireAdmin(req, res) {
   return key;
 }
 
-// Busca grátis: OpenStreetMap.
-// Nominatim geocodifica a região e o Overpass lista os comércios perto dela.
-// Limite honesto: o OSM nem sempre tem telefone ou site cadastrado, então
-// muitos resultados são descartados pelo filtro de celular — os que passam
-// são reais, mas a lista costuma ser menor que a do Google Places.
+// Busca grátis: OpenStreetMap + busca na web (grátis, sem chave).
+// O OSM sozinho tem poucos comércios com celular cadastrado em
+// Joinville (numa lista completa de ~166 comércios, só 6 tinham
+// celular no mapa) — por isso a lista ficava vazia. Agora a busca
+// pega a lista COMPLETA de comércios sem site do nicho e, para os
+// que não têm telefone no mapa, procura o número na web (DuckDuckGo
+// e Bing, sem API paga e sem Google Places): só entra na lista o
+// número realmente encontrado na web para aquele comércio — nenhum
+// número é inventado.
 const OSM_USER_AGENT = 'KID-Leads/2.0 (prospeccao-local Joinville, SC)';
 const NICHE_OSM_FILTERS = {
   lanchonete: [['amenity', 'fast_food'], ['amenity', 'restaurant'], ['amenity', 'cafe']],
@@ -357,7 +366,12 @@ const NICHE_LABELS = {
 };
 
 const OVERPASS_MIRRORS = [
-  // Ordem de tentativa (a consulta é em paralelo e vence o mais rápido).
+  // Ordem SEQUENCIAL (um por vez, 20 s cada, até um devolver JSON
+  // válido com elementos). O paralelo "vence o mais rápido" causava
+  // variação: numa rodada vinham Rei do Pastel + X do Gaúcho, noutra
+  // só Rei do Pastel, porque cada espelho tem dados/estados
+  // diferentes. Sequencial é determinístico: o primeiro espelho que
+  // responde vale, e só se ele falhar o próximo é tentado.
   // mail.ru: o caminho SEM /api/interpreter devolve 405; COM
   // /api/interpreter o endpoint existe (400 sem parâmetro = vivo).
   // kumi/private.coffee devolviam XML de erro com HTTP 200 quando o
@@ -371,9 +385,12 @@ const OVERPASS_MIRRORS = [
 ];
 
 // Chaves de telefone do OSM: o negócio pode ter o número em "phone",
-// "contact:phone" ou "contact:mobile". A busca é phone-first: só
-// pede ao Overpass comércios que TENHAM uma dessas tags, para a lista
-// não vir cheia de comércios sem telefone.
+// "contact:phone" ou "contact:mobile". A busca phone-first foi
+// ABANDONADA (2026-12-07): ela devolvia 1-2 leads e, quando o
+// Overpass caía, zero — a tela do Pedro ficava vazia. Agora a busca
+// pede a lista COMPLETA do nicho (sem filtro de telefone) e os
+// sem-telefone são enriquecidos pela busca na web (ver
+// enriquecerViaWeb). PHONE_KEYS fica só para ler as tags do mapa.
 const PHONE_KEYS = ['phone', 'contact:phone', 'contact:mobile'];
 
 // fetch com tempo limite. O fetch do Node 18+ aceita AbortSignal.timeout.
@@ -471,6 +488,7 @@ function somenteLeadsValidos(resultado) {
     excluded: [],
     noPhone: [],
     totalFound: resultado.totalFound || 0,
+    enriquecidosWeb: resultado.enriquecidosWeb || 0,
     source: resultado.source || 'openstreetmap',
     fallback: !!resultado.fallback,
     aviso: resultado.aviso || '',
@@ -513,7 +531,14 @@ async function geocodeOSM(query) {
   if (!res.ok) throw new Error(`NOMINATIM_ERRO_${res.status}`);
   const data = await lerJsonSeguro(res);
   if (!data.length) throw new Error('REGIAO_NAO_ENCONTRADA_OSM');
-  return { lat: parseFloat(data[0].lat), lon: parseFloat(data[0].lon) };
+  // boundingbox do Nominatim: [sul, norte, oeste, leste] (strings).
+  let bbox = null;
+  const bb = data[0].boundingbox;
+  if (Array.isArray(bb) && bb.length === 4) {
+    const [sul, norte, oeste, leste] = bb.map((v) => parseFloat(v));
+    if ([sul, norte, oeste, leste].every((v) => Number.isFinite(v))) bbox = { sul, norte, oeste, leste };
+  }
+  return { lat: parseFloat(data[0].lat), lon: parseFloat(data[0].lon), bbox };
 }
 
 // Fallback por nome: busca no Nominatim e devolve comércios reais
@@ -577,90 +602,315 @@ async function enriquecerTelefones(noPhone, region, quantity) {
   return achados.concat(restantes);
 }
 
-// Consulta o Overpass em TODOS os espelhos ao mesmo tempo e fica com
-// o primeiro que devolver JSON válido com "elements". Antes, os
-// espelhos eram tentados um por vez com 25 s cada — o lento travava
-// a busca e o servidor (Vercel) matava a requisição antes do fim.
-// Em paralelo, o espelho mais rápido vence (em geral 1–8 s) e os
-// espelhos mortos (XML de erro, 502, 405) falham rápido sem travar
-// os outros. Se nenhum devolver JSON válido, tenta uma 2ª rodada.
-async function consultarOverpass(query, tempoMs) {
-  const limite = tempoMs || 15000;
-  const tentativas = OVERPASS_MIRRORS.map((espelho) => (async () => {
-    const controle = new AbortController();
-    const timer = setTimeout(() => controle.abort(), limite);
+// --- Enriquecimento de telefone pela busca na web (grátis, sem API) ---
+// O OSM tem poucos comércios com celular em Joinville, mas o número
+// deles quase sempre existe na web (site de avaliações, Instagram,
+// Facebook, listas de comércios). Para cada comércio sem site e sem
+// telefone no mapa, procuramos "<nome> <cidade> telefone WhatsApp"
+// no DuckDuckGo HTML e, se não achar, no Bing, e extraímos o celular
+// do texto dos resultados. NUNCA inventamos número: só entra o número
+// que apareceu de fato nos resultados da busca daquele comércio, e
+// só vale se aparecer perto do nome do comércio no texto (para não
+// pegar o telefone de outro comércio da mesma página).
+const WEB_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
+const PALAVRAS_GENERICAS = new Set(['lanchonete', 'lanches', 'restaurante', 'pizzaria', 'hamburgueria', 'bar', 'cafe', 'cafeteria', 'pet', 'shop', 'petshop', 'salao', 'barbearia', 'academia', 'loja', 'mercearia', 'padaria', 'sorveteria', 'espetinho', 'pastelaria', 'doceria', 'confeitaria', 'churrascaria', 'marmita', 'delivery', 'comercio', 'emporio', 'casa', 'do', 'da', 'de', 'dos', 'das', 'e', 'o', 'a', 'x']);
+
+function semAcento(s) {
+  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+// Palavra mais distintiva do nome (a maior palavra não-genérica):
+// "Lanchonete Juarez" -> "juarez"; "Rei do Pastel" -> "pastel".
+function tokenDistintivo(nome) {
+  const palavras = semAcento(nome).toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean);
+  let melhor = '';
+  for (const p of palavras) {
+    if (p.length >= 4 && !PALAVRAS_GENERICAS.has(p) && p.length > melhor.length) melhor = p;
+  }
+  if (!melhor) melhor = palavras.find((p) => p.length >= 4) || palavras[0] || '';
+  return melhor;
+}
+
+// Extrai celulares brasileiros de um texto: (DD) 9XXXX-XXXX, com ou
+// sem +55, parênteses, espaços ou hífen. Devolve dígitos normalizados
+// (55 + DDD + 9 + 8 dígitos), só os válidos por isMobileBrazilian.
+function extrairCelulares(texto) {
+  const achados = [];
+  const vistos = new Set();
+  const re = /(?:\+?55[\s.\-]?)?\(?(\d{2})\)?[\s.\-]?9(\d{4})[\s.\-]?(\d{4})/g;
+  let m;
+  while ((m = re.exec(String(texto || ''))) !== null) {
+    const e164 = `55${m[1]}9${m[2]}${m[3]}`;
+    if (vistos.has(e164)) continue;
+    vistos.add(e164);
+    const { display } = normalizePhone('', e164);
+    if (isMobileBrazilian(display, e164)) achados.push({ e164, display });
+  }
+  return achados;
+}
+
+// Pontuação de um bloco de resultado para o comércio procurado:
+// 3 = o título do resultado tem a palavra distintiva do nome
+//     (ex.: "X do Gaúcho" no título);
+// 2 = o texto do bloco tem o nome completo do comércio;
+// 1 = o texto do bloco só menciona a palavra distintiva;
+// 0 = não tem nada a ver com o comércio (telefone de outro lugar).
+// BÔNUS +2 se o bloco menciona a cidade da busca: sem isso, um
+// "Rei do Pastel" do Rio de Janeiro (DDD 22) ganhava do "Rei do
+// Pastel" de Joinville (DDD 47), porque o token "pastel" é genérico.
+function pontuarBloco(textoBloco, titulo, nome, cidade) {
+  const t = semAcento(textoBloco).toLowerCase();
+  const tt = semAcento(titulo).toLowerCase();
+  const token = tokenDistintivo(nome);
+  const nomeNorm = semAcento(nome).toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  let pontos = 0;
+  if (token && tt.includes(token)) pontos = 3;
+  else if (nomeNorm && t.includes(nomeNorm)) pontos = 2;
+  else if (token && t.includes(token)) pontos = 1;
+  if (pontos && cidade) {
+    const cid = semAcento(cidade).toLowerCase().trim();
+    if (cid && cid.length >= 3 && t.includes(cid)) pontos += 2;
+  }
+  return pontos;
+}
+
+function textoPlanoDeHtml(html) {
+  return String(html || '')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ');
+}
+
+// Divide a página de resultados em um bloco por resultado, para o
+// telefone só ser aceito do bloco que fala daquele comércio.
+function blocosDeResultados(html, fonte) {
+  const marcador = fonte === 'duckduckgo' ? /<div class="result(?:\s|")/g : /<li class="b_algo(?:\s|")/g;
+  return String(html || '').split(marcador).slice(1);
+}
+
+function tituloDoBloco(bloco, fonte) {
+  const re = fonte === 'duckduckgo'
+    ? /class="result__a"[^>]*>([\s\S]*?)<\/a>/
+    : /<h2[^>]*>\s*<a[^>]*>([\s\S]*?)<\/a>/;
+  const m = re.exec(bloco);
+  return m ? textoPlanoDeHtml(m[1]) : '';
+}
+
+// Reserva quando a página não tem blocos reconhecíveis (o Bing
+// muda o HTML): procura o celular no texto inteiro, mas só aceita
+// se ele estiver perto (500 caracteres) de uma menção ao nome do
+// comércio E a cidade da busca aparecer na página.
+function telefoneNaPagina(plano, nome, cidade) {
+  const texto = semAcento(plano).toLowerCase();
+  const token = tokenDistintivo(nome);
+  const cid = cidade ? semAcento(cidade).toLowerCase().trim() : '';
+  if (!token || !texto.includes(token)) return null;
+  if (cid && cid.length >= 3 && !texto.includes(cid)) return null;
+  const celulares = extrairCelulares(plano);
+  if (!celulares.length) return null;
+  const re = /(?:\+?55[\s.\-]?)?\(?\d{2}\)?[\s.\-]?9\d{4}[\s.\-]?(\d{4})/g;
+  let m;
+  let pos = 0;
+  const mencoes = [];
+  let idx = 0;
+  while (true) {
+    const i = texto.indexOf(token, idx);
+    if (i < 0) break;
+    mencoes.push(i);
+    idx = i + token.length;
+  }
+  while ((m = re.exec(plano)) !== null) {
+    if (mencoes.some((mi) => Math.abs(m.index - mi) <= 500)) return celulares[pos] || celulares[0];
+    pos += 1;
+  }
+  return null;
+}
+
+// Uma fonte de busca na web. Devolve o celular encontrado ou null.
+// Só vale o telefone do bloco com a MELHOR pontuação para o comércio;
+// em empate, vale o número que mais se repete entre os blocos.
+// Nunca lança: falha de uma fonte só faz tentar a próxima.
+async function buscarTelefoneNumaFonte(nome, regiao, fonte, prazoMs) {
+  // Nome entre aspas (frase exata) + região brasileira: sem isso o
+  // Bing entendia "Rei do Pastel" como a loja americana REI e o
+  // DuckDuckGo devolvia resultados genéricos.
+  const q = encodeURIComponent(`"${nome}" ${regiao} telefone WhatsApp`);
+  const url = fonte === 'duckduckgo'
+    ? `https://html.duckduckgo.com/html/?q=${q}&kl=br-pt`
+    : `https://www.bing.com/search?q=${q}&mkt=pt-BR&setlang=pt-BR&cc=BR`;
+  try {
+    const res = await fetchComTempo(url, {
+      headers: { 'User-Agent': WEB_UA, Accept: 'text/html', 'Accept-Language': 'pt-BR,pt;q=0.9' },
+    }, 6000);
+    if (!res.ok) return null;
+    const html = await res.text();
+    if (Date.now() > prazoMs) return null;
+    const blocos = blocosDeResultados(html, fonte);
+    const cidade = String(regiao || '').split(',')[0].trim();
+    if (!blocos.length) {
+      // Página sem blocos reconhecíveis: reserva pelo texto inteiro.
+      return telefoneNaPagina(textoPlanoDeHtml(html), nome, cidade);
+    }
+    const candidatos = [];
+    for (const bloco of blocos) {
+      const texto = textoPlanoDeHtml(bloco);
+      const titulo = tituloDoBloco(bloco, fonte);
+      const pontos = pontuarBloco(texto, titulo, nome, cidade);
+      if (!pontos) continue;
+      for (const fone of extrairCelulares(texto)) {
+        candidatos.push({ ...fone, pontos });
+      }
+    }
+    if (!candidatos.length) return null;
+    // Melhor pontuação; em empate, o número mais frequente.
+    const melhorPonto = Math.max(...candidatos.map((c) => c.pontos));
+    const top = candidatos.filter((c) => c.pontos === melhorPonto);
+    const freq = new Map();
+    for (const c of top) freq.set(c.e164, (freq.get(c.e164) || 0) + 1);
+    top.sort((a, b) => (freq.get(b.e164) - freq.get(a.e164)) || 0);
+    const melhor = top[0];
+    return { e164: melhor.e164, display: melhor.display };
+  } catch (e) {
+    return null;
+  }
+}
+
+// Busca o telefone de UM comércio na web: DuckDuckGo primeiro, Bing
+// depois. Devolve { e164, display, fonte } ou null.
+async function buscarTelefoneNaWeb(nome, regiao, prazoMs) {
+  const ddg = await buscarTelefoneNumaFonte(nome, regiao, 'duckduckgo', prazoMs);
+  if (ddg) return { ...ddg, fonte: 'duckduckgo' };
+  if (Date.now() > prazoMs) return null;
+  const bing = await buscarTelefoneNumaFonte(nome, regiao, 'bing', prazoMs);
+  if (bing) return { ...bing, fonte: 'bing' };
+  return null;
+}
+
+// Enriquece candidatos sem telefone (sem site) com o número achado
+// na web. Paralelo em lotes de 4, respeitando o prazo total. Cada
+// candidato que ganha telefone vira um lead com origemTelefone 'web'.
+// Quem não ganha telefone é descartado (não entra na resposta).
+async function enriquecerViaWeb(candidatos, regiao, wanted, prazoMs) {
+  const alvos = (candidatos || []).filter((c) => c && !c.hasSite).slice(0, wanted);
+  const resultados = [];
+  const CONCORRENCIA = 4;
+  for (let i = 0; i < alvos.length; i += CONCORRENCIA) {
+    if (Date.now() > prazoMs) break;
+    const lote = alvos.slice(i, i + CONCORRENCIA);
+    const saidas = await Promise.all(lote.map(async (c) => {
+      if (Date.now() > prazoMs) return null;
+      const achado = await buscarTelefoneNaWeb(c.name, regiao, prazoMs);
+      if (!achado) return null;
+      console.log(`Telefone na web para "${c.name}": ${achado.display} (${achado.fonte})`);
+      return leadDeTags({
+        name: c.name,
+        address: c.address,
+        rawPhone: achado.e164,
+        website: c.website || '',
+        region: regiao,
+      });
+    }));
+    for (const lead of saidas) {
+      if (lead && lead.phone && isMobileBrazilian(lead.displayPhone, lead.phone)) {
+        lead.origemTelefone = 'web';
+        resultados.push(lead);
+      }
+    }
+  }
+  return resultados;
+}
+
+// Consulta o Overpass SEQUENCIALMENTE: tenta os espelhos um por vez,
+// na ordem de OVERPASS_MIRRORS, com 20 s cada, até um devolver JSON
+// válido com "elements" não vazio. Determinístico — o paralelo
+// "vence o mais rápido" fazia a mesma busca devolver leads diferentes
+// a cada rodada. Se um espelho devolver JSON válido com 0 elementos,
+// é tratado como falha (banco incompleto, ex.: overpass.osm.ch
+// devolveu 0 para Joinville, que tem ~150 comércios) e o próximo
+// espelho é tentado. prazoMs é o teto total desta fase: depois dele,
+// nem começa um novo espelho (a Function da Vercel morre perto de
+// 60 s, então a busca inteira tem que caber nisso).
+async function consultarOverpassSequencial(query, tempoMs, prazoMs) {
+  const limite = tempoMs || 20000;
+  let ultimoErro = null;
+  for (const espelho of OVERPASS_MIRRORS) {
+    if (prazoMs && Date.now() > prazoMs) {
+      console.log('Overpass: prazo da fase estourou, parando de tentar espelhos.');
+      break;
+    }
     try {
-      const res = await fetch(espelho, {
+      const res = await fetchComTempo(espelho, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': OSM_USER_AGENT },
         body: `data=${encodeURIComponent(query)}`,
-        signal: controle.signal,
-      });
+      }, limite);
       if (!res.ok) throw new Error(`OVERPASS_ERRO_${res.status}`);
       const json = await lerJsonSeguro(res);
       if (!json || !Array.isArray(json.elements)) throw new Error('OVERPASS_RESPOSTA_INVALIDA');
-      // Espelho que devolve JSON válido mas com 0 elementos (ex.:
-      // overpass.osm.ch devolveu 0 para Joinville, que tem ~150
-      // comércios) NÃO vale como sucesso: o banco dele está
-      // incompleto/desatualizado. Trata como falha e deixa os outros
-      // espelhos tentarem. Só vale 0 se todos concordarem (cidade
-      // realmente sem comércios do nicho) — aí o fallback por nome
-      // decide.
       if (!json.elements.length) throw new Error('OVERPASS_SEM_ELEMENTOS');
+      console.log(`Overpass OK via ${espelho} (${json.elements.length} elementos)`);
       return { espelho, json };
-    } finally {
-      clearTimeout(timer);
+    } catch (e) {
+      ultimoErro = e;
+      console.log(`Overpass falhou em ${espelho}:`, String(e.message || e));
     }
-  })());
-  return new Promise((resolve, reject) => {
-    let falhas = 0;
-    let ultimoErro = null;
-    let resolvido = false;
-    tentativas.forEach((p) => {
-      p.then((r) => {
-        if (!resolvido) {
-          resolvido = true;
-          console.log(`Overpass OK via ${r.espelho} (${(r.json.elements || []).length} elementos)`);
-          resolve(r);
-        }
-      }).catch((e) => {
-        ultimoErro = e;
-        falhas += 1;
-        if (falhas === tentativas.length && !resolvido) reject(ultimoErro || new Error('OVERPASS_FALHOU'));
-      });
-    });
-  });
+  }
+  throw ultimoErro || new Error('OVERPASS_FALHOU');
 }
 
 async function searchPlacesOSM({ region, neighborhood, niche, quantity, radiusKm }) {
   const nicho = niche === 'loja_roupas' ? 'loja' : niche; // normaliza para o filtro do v2
   const place = [neighborhood, region].filter(Boolean).join(', ');
   const wanted = Math.min(Math.max(parseInt(quantity, 10) || 10, 1), 50);
+  const inicio = Date.now();
+  // Prazos internos (a Function da Vercel morre perto de 60 s):
+  // Overpass até ~40 s, enriquecimento web até ~52 s no total.
+  const prazoOverpass = inicio + 40000;
+  const prazoWeb = inicio + 52000;
 
-  // Fallback por nome (com enriquecimento de telefone). Se até ele
-  // falhar, devolve lista vazia com aviso em português — nunca joga
-  // erro cru ("Unexpected token") para a tela do Pedro.
+  // Monta um lead enriquecido via web a partir de um candidato
+  // sem-telefone, marcando a origem do telefone.
+  function mesclarComEnriquecidos(leadsOsm, candidatosSemFone, totalFound, source, fallback, aviso) {
+    return (async () => {
+      const validos = (leadsOsm || []).filter((l) => l && !l.hasSite && l.phone && isMobileBrazilian(l.displayPhone, l.phone));
+      validos.forEach((l) => { l.origemTelefone = l.origemTelefone || 'osm'; });
+      let enriquecidos = [];
+      const falta = wanted - validos.length;
+      if (falta > 0 && (candidatosSemFone || []).length) {
+        enriquecidos = await enriquecerViaWeb(candidatosSemFone, region, falta, prazoWeb);
+      }
+      const vistos = new Set(validos.map((l) => l.name.toLowerCase()));
+      const todos = validos.concat(enriquecidos.filter((l) => !vistos.has(l.name.toLowerCase())));
+      return somenteLeadsValidos({
+        leads: todos.slice(0, wanted),
+        totalFound,
+        enriquecidosWeb: enriquecidos.length,
+        source,
+        fallback,
+        aviso,
+      });
+    })();
+  }
+
+  // Fallback por nome (com enriquecimento web). Se até ele falhar,
+  // devolve lista vazia com aviso em português — nunca joga erro cru
+  // ("Unexpected token") para a tela do Pedro.
   async function fallbackPorNome() {
     try {
       const itens = await searchByName({ region, neighborhood, niche: nicho, quantity });
       const dividido = dividirPorTelefone(itens, region, neighborhood, wanted);
-      const enriquecidos = await enriquecerTelefones(dividido.noPhone, region, quantity);
-      const dividido2 = dividirPorTelefone(enriquecidos, region, neighborhood, wanted);
-      const merged = {
-        leads: dividido.leads.concat(dividido2.leads).slice(0, wanted),
-        excluded: dividido.excluded.concat(dividido2.excluded).slice(0, wanted),
-        noPhone: dividido2.noPhone,
-        totalFound: itens.length,
-        source: 'openstreetmap',
-        fallback: true,
-        aviso: 'Lista parcial: a busca completa estava indisponível, mostrando comércios encontrados pelo nome.',
-      };
-      // REGRA DURA: só leads sem site e com WhatsApp na resposta.
-      return somenteLeadsValidos(merged);
+      return mesclarComEnriquecidos(
+        dividido.leads, dividido.noPhone, itens.length,
+        'openstreetmap', true,
+        'Lista parcial: a busca completa estava indisponível, mostrando comércios encontrados pelo nome.',
+      );
     } catch (e) {
       console.log('Fallback por nome falhou:', erroBuscaAmigavel(e));
       return {
         leads: [], excluded: [], noPhone: [], totalFound: 0,
+        enriquecidosWeb: 0,
         source: 'openstreetmap', fallback: true,
         aviso: erroBuscaAmigavel(e),
         message: MSG_NENHUM_LEAD,
@@ -668,67 +918,74 @@ async function searchPlacesOSM({ region, neighborhood, niche, quantity, radiusKm
     }
   }
 
-  let lat;
-  let lon;
+  let geo;
   try {
-    ({ lat, lon } = await geocodeOSM(place));
+    geo = await geocodeOSM(place);
   } catch (e) {
     console.log('Geocodificação falhou, usando fallback por nome:', erroBuscaAmigavel(e));
     return fallbackPorNome();
   }
+  const { lat, lon, bbox } = geo;
   const radiusM = Math.min(Math.max((parseInt(radiusKm, 10) || 10) * 1000, 1000), 50000);
   const filters = NICHE_OSM_FILTERS[nicho] || NICHE_OSM_FILTERS.outro;
-  // Phone-first: cada filtro de nicho é cruzado com cada chave de
-  // telefone — só voltam comércios que têm telefone cadastrado no mapa.
-  // Leve: timeout 15 s no servidor Overpass e no máximo 50 resultados.
-  const clauses = filters.flatMap(([k, v, cuisine]) => {
-    const tag = v ? `["${k}"="${v}"]` : `["${k}"]`;
-    const cui = cuisine ? `["cuisine"~"${cuisine}"]` : '';
-    return PHONE_KEYS.flatMap((pk) => [
-      `node${tag}${cui}["${pk}"](around:${radiusM},${lat},${lon});`,
-      `way${tag}${cui}["${pk}"](around:${radiusM},${lat},${lon});`,
-    ]);
-  }).join('\n  ');
-  const query = `[out:json][timeout:15];\n(\n  ${clauses}\n);\nout center 50;`;
+  // Consulta COMPLETA (sem filtro de telefone): todos os comércios
+  // do nicho na área, até 150 resultados. Os sem-telefone são
+  // enriquecidos depois pela busca na web, em vez de descartados.
+  function montarQuery(area) {
+    const clauses = filters.flatMap(([k, v, cuisine]) => {
+      const tag = v ? `["${k}"="${v}"]` : `["${k}"]`;
+      const cui = cuisine ? `["cuisine"~"${cuisine}"]` : '';
+      return [
+        `node${tag}${cui}${area};`,
+        `way${tag}${cui}${area};`,
+      ];
+    }).join('\n  ');
+    return `[out:json][timeout:20];\n(\n  ${clauses}\n);\nout center 150;`;
+  }
 
-  // 2 rodadas em paralelo (15 s cada): se a 1ª falhar em todos os
-  // espelhos, tenta de novo — o overpass-api.de costuma voltar
-  // depois de um 502 de capacidade.
+  // 1ª tentativa: caixa da cidade (bbox do Nominatim). 2ª: raio ao
+  // redor do centro. Sequencial, 20 s por espelho, até o prazo.
   let data = null;
+  let totalElementos = 0;
+  const areas = [];
+  if (bbox) areas.push(`(${bbox.sul},${bbox.oeste},${bbox.norte},${bbox.leste})`);
+  areas.push(`(around:${radiusM},${lat},${lon})`);
   let ultimoErro = null;
-  for (let rodada = 1; rodada <= 2; rodada += 1) {
+  for (const area of areas) {
+    if (Date.now() > prazoOverpass) break;
     try {
-      const r = await consultarOverpass(query, 15000);
+      const r = await consultarOverpassSequencial(montarQuery(area), 20000, prazoOverpass);
       data = r.json;
+      totalElementos = (data.elements || []).length;
       break;
     } catch (e) {
       ultimoErro = e;
-      console.log(`Overpass rodada ${rodada} falhou em todos os espelhos:`, String(e.message || e));
+      console.log(`Overpass falhou para a área ${area}:`, String(e.message || e));
     }
   }
   if (!data) {
-    // Todos os espelhos falharam nas 2 rodadas: cai no fallback por nome.
+    // Todos os espelhos falharam nas áreas: cai no fallback por nome.
     console.log('Overpass falhou, usando fallback por nome. Último erro:', String((ultimoErro && ultimoErro.message) || ultimoErro));
     return fallbackPorNome();
   }
   const elements = data.elements || [];
   const itens = elements.map((el) => {
     const tags = el.tags || {};
-    const { rawPhone, website } = {
-      rawPhone: tags['contact:phone'] || tags.phone || tags['contact:mobile'] || '',
-      website: tags.website || tags['contact:website'] || '',
-    };
     return {
       name: tags.name || '',
       address: [tags['addr:street'], tags['addr:housenumber'], tags['addr:suburb'] || tags['addr:neighbourhood']].filter(Boolean).join(', ') || region,
-      rawPhone,
-      website,
+      rawPhone: tags['contact:phone'] || tags.phone || tags['contact:mobile'] || '',
+      website: tags.website || tags['contact:website'] || '',
     };
   }).filter((it) => it.name);
   const dividido = dividirPorTelefone(itens, region, neighborhood, wanted);
-  // REGRA DURA: a resposta só leva leads sem site e com WhatsApp.
-  // Excluídos (com site) e sem-telefone não vão na resposta.
-  return somenteLeadsValidos({ ...dividido, totalFound: elements.length, source: 'openstreetmap', fallback: false });
+  // Leads com celular do mapa primeiro; sem-telefone (sem site) são
+  // enriquecidos pela busca na web. REGRA DURA mantida: a resposta só
+  // leva leads sem site e com WhatsApp.
+  return mesclarComEnriquecidos(
+    dividido.leads, dividido.noPhone, totalElementos,
+    'openstreetmap', false, '',
+  );
 }
 
 async function searchPlaces(params) {
@@ -761,4 +1018,13 @@ module.exports = {
   searchPlacesOSM,
   erroBuscaAmigavel,
   lerJsonSeguro,
+  buscarTelefoneNaWeb,
+  enriquecerViaWeb,
+  extrairCelulares,
+  tokenDistintivo,
+  consultarOverpassSequencial,
+  blocosDeResultados,
+  pontuarBloco,
+  tituloDoBloco,
+  textoPlanoDeHtml,
 };
