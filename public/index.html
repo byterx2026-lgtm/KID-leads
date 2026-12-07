@@ -3,19 +3,23 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="light dark">
 <title>KID Leads — Ache leads sem site</title>
 <meta name="description" content="KID Leads: encontre comércios sem site próprio, com WhatsApp, de graça. Busca com OpenStreetMap, sem pagar nada.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Fraunces:opsz,wght@9..144,700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css">
 </head>
-<body>
+<body class="tela-login">
 <header class="topo">
   <div class="topo-interno">
     <div>
       <h1>KID Leads</h1>
-      <p class="subtitulo">Ache comércios sem site próprio — de graça, com WhatsApp.</p>
+      <p class="subtitulo">Prospecção local para quem vende sites: encontre comércios sem site, veja a abordagem pronta e chame no WhatsApp em um clique.</p>
       <div class="hero-pontos"><span>✓ Busca grátis</span><span>✓ Só WhatsApp</span><span>✓ Sem site próprio</span></div>
     </div>
-    <span class="selo-gratis">100% grátis • Sem Google pago</span>
+    <span class="selo-gratis">Busca gratuita • OpenStreetMap</span>
   </div>
 </header>
 
@@ -23,51 +27,78 @@
 
   <!-- TELA DA CHAVE -->
   <section id="tela-chave" class="cartao cartao-chave">
-    <h2>Digite sua chave para entrar</h2>
-    <p class="texto-mudo">Você precisa de uma chave válida para usar a ferramenta.</p>
     <label for="campo-chave">Chave de acesso</label>
     <input id="campo-chave" type="text" placeholder="Digite sua chave" autocomplete="off">
-    <p id="validade-chave" class="texto-mudo pequeno" aria-live="polite"></p>
+    <div id="info-validade-chave" class="info-validade ok" hidden></div>
     <p id="erro-chave" class="erro" hidden>Chave inválida. Confira e tente de novo.</p>
     <button id="botao-entrar" class="botao botao-principal" type="button">Entrar</button>
   </section>
 
   <!-- APLICATIVO -->
   <div id="app" hidden>
-    <p id="selo-chave" class="selo-chave" hidden></p>
 
-    <nav class="abas">
-      <button id="aba-buscar" class="aba ativa" type="button">Buscar leads</button>
-      <button id="aba-admin" class="aba" type="button" hidden>Admin</button>
-      <button id="botao-sair" class="aba aba-sair" type="button">Sair</button>
-    </nav>
+    <div class="topbar-app">
+      <button id="botao-menu" class="hamburguer" type="button" aria-label="Abrir menu" aria-expanded="false"><span></span><span></span><span></span></button>
+      <span class="topbar-logo">KID <em>Leads</em></span>
+      <span class="topbar-creditos">Créditos: <strong id="topbar-creditos-valor">—</strong></span>
+    </div>
+    <div id="chip-sessao" class="chip-sessao" hidden>
+      <span>Sua chave: <strong id="chip-chave-texto"></strong></span>
+      <span id="chip-validade-texto" class="chip-validade"></span>
+    </div>
 
     <!-- BUSCA -->
     <section id="painel-buscar">
       <form id="form-busca" class="cartao">
-        <h2>Buscar leads</h2>
+        <h2>Filtrar leads</h2>
+        <p class="texto-mudo" style="margin-top:0">Diga onde quer encontrar clientes: escolha o estado, a cidade, o tipo de empresa e o serviço que você vende. Ao lado dos estados e das cidades aparece a contagem real de leads que você já achou em buscas anteriores neste aparelho.</p>
+        <input id="regiao" type="hidden" value="Joinville, SC">
         <div class="grade-form">
           <div class="campo">
-            <label for="regiao">Região / Cidade *</label>
-            <input id="regiao" type="text" value="Joinville, SC" required>
+            <label for="estado">Estado *</label>
+            <select id="estado">
+              <option value="AC">Acre</option><option value="AL">Alagoas</option><option value="AP">Amapá</option><option value="AM">Amazonas</option><option value="BA">Bahia</option><option value="CE">Ceará</option><option value="DF">Distrito Federal</option><option value="ES">Espírito Santo</option><option value="GO">Goiás</option><option value="MA">Maranhão</option><option value="MT">Mato Grosso</option><option value="MS">Mato Grosso do Sul</option><option value="MG">Minas Gerais</option><option value="PA">Pará</option><option value="PB">Paraíba</option><option value="PR">Paraná</option><option value="PE">Pernambuco</option><option value="PI">Piauí</option><option value="RJ">Rio de Janeiro</option><option value="RN">Rio Grande do Norte</option><option value="RS">Rio Grande do Sul</option><option value="RO">Rondônia</option><option value="RR">Roraima</option><option value="SC" selected>Santa Catarina</option><option value="SP">São Paulo</option><option value="SE">Sergipe</option><option value="TO">Tocantins</option>
+            </select>
+          </div>
+          <div class="campo">
+            <label for="cidade">Cidade *</label>
+            <input id="cidade" type="text" value="Joinville" required>
+            <div id="cidades-chips" class="cidades-chips"></div>
           </div>
           <div class="campo">
             <label for="bairro">Bairro (opcional)</label>
             <input id="bairro" type="text" placeholder="Ex.: Centro, América, Aventureiro">
           </div>
           <div class="campo">
-            <label for="nicho">Nicho *</label>
+            <label for="nicho">Tipo de empresa *</label>
             <select id="nicho">
               <option value="lanchonete">Lanchonete</option>
               <option value="pizzaria">Pizzaria</option>
               <option value="hamburgueria">Hamburgueria</option>
               <option value="restaurante">Restaurante</option>
+              <option value="padaria">Padaria</option>
+              <option value="cafeteria">Cafeteria</option>
               <option value="salao">Salão de beleza</option>
               <option value="barbearia">Barbearia</option>
               <option value="petshop">Petshop</option>
               <option value="academia">Academia</option>
+              <option value="clinica">Clínica / Dentista</option>
+              <option value="farmacia">Farmácia</option>
+              <option value="oficina">Oficina mecânica</option>
               <option value="loja_roupas">Loja de roupas</option>
               <option value="outro">Outro comércio</option>
+            </select>
+          </div>
+          <div class="campo">
+            <label for="servico">Seu serviço *</label>
+            <select id="servico">
+              <option value="sites" selected>Criação de sites</option>
+              <option value="design">Design gráfico</option>
+              <option value="trafego">Tráfego pago</option>
+              <option value="social">Social media</option>
+              <option value="gestao">Gestão de redes sociais</option>
+              <option value="video">Edição de vídeo</option>
+              <option value="chatbots">Chatbots / IA</option>
             </select>
           </div>
           <div class="campo">
@@ -90,97 +121,471 @@
           </div>
         </div>
 
-        <label class="linha-check">
-          <input id="mostrar-com-site" type="checkbox">
-          Mostrar também os com site (só para conferir — eles não são leads)
-        </label>
+        <button id="mostrar-com-site" class="linha-check" type="button" aria-pressed="true">
+          <span class="check-box" aria-hidden="true"></span>
+          <span>Mostrar também os que já têm site (aparecem marcados, no fim da lista)</span>
+        </button>
 
-        <button id="botao-buscar" class="botao botao-principal" type="submit">Buscar leads grátis</button>
+        <button id="toggle-filtros" class="filtros-av-head" type="button" aria-expanded="false">Filtros avançados (opcional) <span id="toggle-filtros-seta">▸</span></button>
+        <div id="filtros-avancados" hidden>
+          <button class="filtro-toggle" type="button" data-filtro="whats" aria-pressed="false"><span class="check-box" aria-hidden="true"></span><span>Possui WhatsApp (esconde quem não tem celular no mapa)</span></button>
+          <button class="filtro-toggle" type="button" data-filtro="semsite" aria-pressed="false"><span class="check-box" aria-hidden="true"></span><span>Não possui site</span></button>
+          <button class="filtro-toggle" type="button" data-filtro="desatualizado" aria-pressed="false"><span class="check-box" aria-hidden="true"></span><span>Site desatualizado (mostra os com site como oportunidade de refazer)</span></button>
+          <div class="filtro-toggle" role="note"><span class="check-box" aria-hidden="true">!</span><span>Poucas avaliações no Google (menos de 10) — <strong>não verificável nesta fonte:</strong> o mapa gratuito não traz avaliações. Confira no detalhe do lead, em “Ver no Google (avaliações)”.</span></div>
+          <div class="filtro-toggle" role="note"><span class="check-box" aria-hidden="true">!</span><span>Poucos seguidores no Instagram (menos de 1.000) — <strong>não verificável nesta fonte:</strong> o mapa gratuito não traz seguidores. Confira no detalhe do lead, no perfil do Instagram.</span></div>
+          <p class="texto-mudo pequeno">Esses dois itens do vídeo original dependem de dados do Google e do Instagram, que a busca gratuita não recebe — por isso eles aparecem como aviso, e não como filtro que finge funcionar.</p>
+        </div>
+
+        <div class="creditos-box">
+          <span>Seus créditos: <strong id="creditos-saldo">—</strong></span>
+          <span class="texto-mudo pequeno">Cada busca custa 8 créditos. Chave de admin não gasta créditos.</span>
+        </div>
+
+        <button id="botao-buscar" class="botao botao-principal" type="submit">Buscar leads</button>
+        <p class="custo-busca">8 créditos por busca</p>
         <p id="status-busca" class="texto-mudo" aria-live="polite"></p>
         <p id="erro-busca" class="erro" hidden></p>
       </form>
 
       <section class="cartao">
-        <h2>Sua mensagem de abordagem</h2>
-        <p class="texto-mudo">Use <strong>[nome]</strong> onde vai o nome do comércio. O botão de WhatsApp de cada lead já usa essa mensagem.</p>
-        <textarea id="pitch" rows="4">Olá! Aqui é o Pedro, de Joinville. Vi que a [nome] ainda não tem site próprio — e hoje quem procura lanche no Google acaba pedindo no concorrente que aparece primeiro. Eu crio um site simples pra lanchonete, com cardápio, botão de WhatsApp e pedido direto. Quer que eu monte uma prévia grátis pra você ver como ficaria, sem compromisso?</textarea>
+        <h2>Gerador de mensagens para WhatsApp</h2>
+        <p class="texto-mudo">Escolha um modelo ou escreva o seu. Use <strong>[nome]</strong>, <strong>[nicho]</strong> e <strong>[cidade]</strong> — a ferramenta troca pelo dado de cada lead. O botão de WhatsApp de cada card já usa essa mensagem pronta.</p>
+        <label for="modelo-mensagem">Modelo da mensagem</label>
+        <select id="modelo-mensagem">
+          <option value="padrao">Padrão — prévia grátis</option>
+          <option value="direta">Direta e curta</option>
+          <option value="social">Para quem tem rede social, mas não tem site</option>
+          <option value="previa">Com prévia do site pronta</option>
+        </select>
+        <textarea id="pitch" rows="4" style="margin-top:12px">Olá! Aqui é o Pedro, de Joinville. Vi que a [nome] ainda não tem site próprio — e hoje quem procura lanche no Google acaba pedindo no concorrente que aparece primeiro. Eu crio um site simples pra lanchonete, com cardápio, botão de WhatsApp e pedido direto. Quer que eu monte uma prévia grátis pra você ver como ficaria, sem compromisso?</textarea>
         <p class="texto-mudo pequeno">Dica: antes de enviar, confira se o número é mesmo do comércio.</p>
+      </section>
+
+      <section id="oportunidades-dia" class="cartao oportunidades" hidden>
+        <h2>🔥 Oportunidades do dia</h2>
+        <p class="texto-mudo">Empresas novas que apareceram hoje e você ainda não contatou. São as primeiras que você deve chamar.</p>
+        <div id="lista-oportunidades"></div>
+      </section>
+
+      <section class="cartao">
+        <h2>Conferir um comércio pelo nome</h2>
+        <p class="texto-mudo">Não achou um comércio conhecido na lista? Digite o nome dele aqui: a busca vai direto no mapa, pelo nome, e mostra na hora se ele tem site e qual é o telefone. A ferramenta não depende de um comércio só — qualquer nome pode ser conferido assim.</p>
+        <div class="grade-form">
+          <div class="campo">
+            <label for="nome-conferir">Nome do comércio</label>
+            <input id="nome-conferir" type="text" placeholder="Ex.: X do Gaúcho">
+          </div>
+          <div class="campo campo-botao">
+            <button id="botao-conferir" class="botao botao-principal" type="button">Conferir pelo nome</button>
+          </div>
+        </div>
+        <p id="status-conferir" class="texto-mudo" aria-live="polite"></p>
+        <p id="erro-conferir" class="erro" hidden></p>
+        <div id="resultado-conferir"></div>
       </section>
 
       <section id="estatisticas" class="estatisticas" hidden>
         <div class="estatistica"><strong id="stat-sem-site">0</strong><span>sem site</span></div>
-        <div class="estatistica"><strong id="stat-com-site">0</strong><span>com site (excluídos)</span></div>
-        <div class="estatistica"><strong id="stat-total">0</strong><span>com WhatsApp encontrados</span></div>
-        <div class="estatistica"><strong>OpenStreetMap</strong><span>fonte grátis da busca</span></div>
+        <div class="estatistica"><strong id="stat-com-site">0</strong><span>já têm site</span></div>
+        <div class="estatistica"><strong id="stat-total">0</strong><span>com WhatsApp</span></div>
+        <div class="estatistica"><strong id="stat-encontrados">0</strong><span>comércios encontrados</span></div>
       </section>
 
       <div id="acoes-resultados" class="acoes" hidden>
         <button id="botao-csv" class="botao" type="button">Exportar CSV</button>
+        <button id="botao-excel" class="botao" type="button">Exportar Excel (.xls)</button>
+        <button id="botao-atualizar-todos" class="botao" type="button">↻ Atualizar dados</button>
         <button id="botao-limpar" class="botao botao-fantasma" type="button">Limpar resultados</button>
+      </div>
+
+      <div id="filtro-resultados" class="cartao" hidden>
+        <label for="filtro-nome">Procurar um nome nestas listas</label>
+        <input id="filtro-nome" type="text" placeholder="Ex.: Gaúcho">
+        <div class="filtros-grid">
+          <div><label for="filtro-ordenar">Ordenar por</label><select id="filtro-ordenar"><option value="potencial">Maior potencial de compra</option><option value="nome">Nome (A–Z)</option><option value="verificado">Contato verificado primeiro</option></select></div>
+          <div><label for="filtro-tipo">Mostrar</label><select id="filtro-tipo"><option value="todos">Todos</option><option value="sem-site">Só sem site</option><option value="social-sem-site">Com rede social, sem site</option><option value="favoritos">Só favoritos</option><option value="verificados">Só contato verificado</option></select></div>
+          <div><label for="filtro-status">Status no funil</label><select id="filtro-status"><option value="">Todos os status</option><option>Novo</option><option>Contatado</option><option>Interessado</option><option>Negociação</option><option>Cliente</option><option>Descartado</option></select></div>
+        </div>
+        <p id="info-duplicados" class="texto-mudo pequeno" style="margin-top:10px"></p>
+        <p id="filtro-vazio" class="texto-mudo" hidden>Nenhum card com esse nome nestas listas. Use o campo “Conferir um comércio pelo nome” para buscar esse nome direto no mapa.</p>
       </div>
 
       <section id="resultados" aria-live="polite"></section>
       <section id="excluidos" aria-live="polite"></section>
+      <section id="descartados-box" aria-live="polite"></section>
+    </section>
+
+    <!-- FAVORITOS -->
+    <section id="painel-favoritos" class="cartao" hidden>
+      <h2>★ Meus favoritos</h2>
+      <p class="texto-mudo">Leads que você salvou com a estrela. Ficam guardados neste aparelho, mesmo depois de fechar a página.</p>
+      <div id="lista-favoritos"></div>
+      <p id="sem-favoritos" class="texto-mudo">Nenhum favorito ainda. Toque em “Salvar” num lead para guardar aqui.</p>
+    </section>
+
+    <!-- FUNIL -->
+    <section id="painel-funil" class="cartao" hidden>
+      <h2>Funil de vendas</h2>
+      <p class="texto-mudo">Acompanhe cada lead: Novo → Contatado → Interessado → Negociação → Cliente. Mude o status no card do lead e ele muda de coluna aqui na hora.</p>
+      <div id="funil-grade" class="funil-grid"></div>
+      <p id="funil-vazio" class="texto-mudo">Nenhum lead no funil ainda. Faça uma busca para começar.</p>
+    </section>
+
+    <!-- HISTÓRICO -->
+    <section id="painel-historico" class="cartao" hidden>
+      <h2>Histórico de empresas contatadas</h2>
+      <p class="texto-mudo">Toda empresa que você chamou no WhatsApp ou marcou como Contatado entra aqui, com a data. Assim você não chama a mesma empresa duas vezes.</p>
+      <div id="lista-historico"></div>
+      <p id="sem-historico" class="texto-mudo">Nenhuma empresa contatada ainda.</p>
+      <button id="botao-limpar-historico" class="botao botao-fantasma mini" type="button" style="margin-top:12px">Limpar histórico</button>
+    </section>
+
+    <!-- AGENTE DE VENDAS -->
+    <section id="painel-agente" class="cartao" hidden>
+      <h2>Agente de Vendas</h2>
+      <p class="texto-mudo">Seu ajudante para vender: toque numa pergunta pronta ou escreva a sua. Ele responde com roteiros prontos usando o lead escolhido e o serviço que você vende. Para gerar um post, escolha o lead e toque em “Faça um post profissional…”.</p>
+      <label for="agente-lead">Lead em foco</label>
+      <select id="agente-lead"><option value="">Nenhum lead escolhido ainda — faça uma busca ou salve um lead</option></select>
+      <div class="chat-chips">
+        <button class="chat-chip" type="button" data-pergunta="caro">O cliente disse que está caro</button>
+        <button class="chat-chip" type="button" data-pergunta="pensar">Ele respondeu: vou pensar</button>
+        <button class="chat-chip" type="button" data-pergunta="comeco">Como começo a conversa com um lead?</button>
+        <button class="chat-chip" type="button" data-pergunta="respondeu">O que o cliente respondeu?</button>
+        <button class="chat-chip" type="button" data-pergunta="post">Faça um post profissional para este negócio</button>
+        <button class="chat-chip" type="button" data-pergunta="preco">Quanto devo cobrar?</button>
+      </div>
+      <div id="chat-mensagens" class="chat-box" aria-live="polite"></div>
+      <div class="chat-enviar-linha">
+        <input id="chat-input" type="text" placeholder="Escreva sua dúvida de vendas…">
+        <button id="chat-enviar" class="botao botao-principal" type="button" style="width:auto;margin-top:0">Enviar</button>
+      </div>
+    </section>
+
+    <!-- CRIAR SITE (sem passar pela busca) -->
+    <section id="painel-criar-site" class="cartao" hidden>
+      <h2>Criar site</h2>
+      <p class="texto-mudo">Crie um site sem passar pela busca: descreva o negócio e a ferramenta monta o site com Sobre, Serviços e Contato. Com o Opus 5 ligado, ele ganha seção sob medida para o nicho, cardápio ou tabela de preços, etapas de atendimento, identidade de marca e perguntas frequentes. O site fica salvo em “Sites gerados”.</p>
+      <div class="grade-form">
+        <div class="campo">
+          <label for="cs-nome">Nome do negócio *</label>
+          <input id="cs-nome" type="text" placeholder="Ex.: Lanchonete do Zé">
+        </div>
+        <div class="campo">
+          <label for="cs-nicho">Tipo de empresa</label>
+          <select id="cs-nicho">
+            <option value="lanchonete">Lanchonete</option>
+            <option value="pizzaria">Pizzaria</option>
+            <option value="hamburgueria">Hamburgueria</option>
+            <option value="restaurante">Restaurante</option>
+            <option value="padaria">Padaria</option>
+            <option value="cafeteria">Cafeteria</option>
+            <option value="salao">Salão de beleza</option>
+            <option value="barbearia">Barbearia</option>
+            <option value="petshop">Petshop</option>
+            <option value="academia">Academia</option>
+            <option value="clinica">Clínica / Dentista</option>
+            <option value="farmacia">Farmácia</option>
+            <option value="oficina">Oficina mecânica</option>
+            <option value="loja_roupas">Loja de roupas</option>
+            <option value="outro">Outro comércio</option>
+          </select>
+        </div>
+        <div class="campo">
+          <label for="cs-cidade">Cidade</label>
+          <input id="cs-cidade" type="text" placeholder="Ex.: Joinville">
+        </div>
+        <div class="campo">
+          <label for="cs-telefone">WhatsApp / telefone</label>
+          <input id="cs-telefone" type="text" placeholder="Ex.: 47 99999-9999">
+        </div>
+      </div>
+      <label for="cs-descricao">Descreva o negócio</label>
+      <textarea id="cs-descricao" rows="3" placeholder="Ex.: Lanchonete familiar no Centro, famosa pelo x-tudo e pela maionese caseira."></textarea>
+      <button id="cs-opus" class="filtro-toggle" type="button" aria-pressed="false" style="margin-top:14px"><span class="check-box" aria-hidden="true"></span><span><strong>Usar Opus 5</strong> — site mais completo (10 créditos; site normal: 5 créditos)</span></button>
+      <div id="cs-progresso" class="progresso-box" hidden><div class="progresso-trilha"><div id="cs-progresso-fill" class="progresso-fill"></div></div><p id="cs-progresso-txt" class="texto-mudo pequeno">Criando o site…</p></div>
+      <p id="cs-erro" class="erro" hidden></p>
+      <p id="cs-ok" class="sucesso-admin" hidden></p>
+      <button id="cs-criar" class="botao botao-principal" type="button">Criar site agora</button>
+    </section>
+
+    <!-- SITES GERADOS -->
+    <section id="painel-sites" class="cartao" hidden>
+      <h2>Sites gerados</h2>
+      <p class="texto-mudo">Todos os sites que você já criou ficam salvos aqui, neste aparelho. Abra de novo quando quiser: publique, envie a mensagem para o dono ou baixe o PDF para mandar pelo WhatsApp ou e-mail.</p>
+      <div id="lista-sites"></div>
+      <p id="sem-sites" class="texto-mudo">Nenhum site criado ainda. Abra um lead depois da busca e toque em “Criar site”, ou use a aba Criar site do menu.</p>
+    </section>
+
+    <!-- MEUS CONTATOS -->
+    <section id="painel-contatos" class="cartao" hidden>
+      <h2>Meus contatos</h2>
+      <p class="texto-mudo">Leads que você já chamou no WhatsApp ou marcou como contatados, com telefone, status e data — para você não chamar a mesma empresa duas vezes.</p>
+      <div id="lista-contatos"></div>
+      <p id="sem-contatos" class="texto-mudo">Nenhum contato ainda. Quando você chamar um lead no WhatsApp, ele aparece aqui.</p>
+    </section>
+
+    <!-- FINANCEIRO -->
+    <section id="painel-financeiro" class="cartao" hidden>
+      <h2>Financeiro</h2>
+      <p class="texto-mudo">Seus créditos neste aparelho: cada busca custa 8, criar um site custa 5 e com o Opus 5 custa 10. Chave de admin não gasta créditos.</p>
+      <div class="fin-grade">
+        <div class="estatistica"><strong id="fin-saldo">—</strong><span>saldo de créditos</span></div>
+        <div class="estatistica"><strong id="fin-usados">0</strong><span>créditos usados</span></div>
+        <div class="estatistica"><strong id="fin-buscas">0</strong><span>buscas feitas</span></div>
+        <div class="estatistica"><strong id="fin-sites">0</strong><span>sites criados</span></div>
+      </div>
+      <h3>Movimentos</h3>
+      <div id="fin-lista"></div>
+      <p id="fin-vazio" class="texto-mudo">Nenhum crédito usado ainda.</p>
+    </section>
+
+    <!-- FEEDBACK -->
+    <section id="painel-feedback" class="cartao" hidden>
+      <h2>Feedback</h2>
+      <p class="texto-mudo">Conte o que achou do KID Leads e o que está faltando. Seu feedback fica salvo aqui neste aparelho, e você pode mandar uma cópia por e-mail.</p>
+      <label>Sua nota</label>
+      <div id="fb-estrelas" class="fb-estrelas">
+        <button type="button" class="fb-estrela" data-nota="1" aria-label="1 estrela">★</button>
+        <button type="button" class="fb-estrela" data-nota="2" aria-label="2 estrelas">★</button>
+        <button type="button" class="fb-estrela" data-nota="3" aria-label="3 estrelas">★</button>
+        <button type="button" class="fb-estrela" data-nota="4" aria-label="4 estrelas">★</button>
+        <button type="button" class="fb-estrela" data-nota="5" aria-label="5 estrelas">★</button>
+      </div>
+      <label for="fb-texto">Sua mensagem</label>
+      <textarea id="fb-texto" rows="4" placeholder="O que funcionou, o que travou, o que você quer que melhore…"></textarea>
+      <p id="fb-erro" class="erro" hidden></p>
+      <p id="fb-ok" class="sucesso-admin" hidden></p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">
+        <button id="fb-enviar" class="botao botao-principal" type="button" style="flex:1;width:auto;margin-top:0">Salvar feedback</button>
+        <a id="fb-email" class="botao" href="mailto:?subject=Feedback%20KID%20Leads" style="flex:1">Enviar cópia por e-mail</a>
+      </div>
+      <h3>Feedbacks salvos</h3>
+      <div id="fb-lista"></div>
+      <p id="fb-vazio" class="texto-mudo">Nenhum feedback salvo ainda.</p>
     </section>
 
     <!-- ADMIN -->
     <section id="painel-admin" class="cartao" hidden>
       <h2>Admin — Chaves de acesso</h2>
-      <p class="texto-mudo">Crie chaves para seus clientes. Cada chave vale em qualquer aparelho depois do deploy com o servidor configurado.</p>
+      <p class="texto-mudo">Crie chaves com prazo para vender o acesso: escolha o texto ou gere uma automática, defina quantos dias ela vale e para quem ela é. A chave criada funciona na hora.</p>
+      <div class="aviso">
+        <strong>Importante — leia antes de vender:</strong> as chaves são validadas no servidor e funcionam em qualquer aparelho: uma chave criada aqui entra no celular do cliente também. Só quem tem chave de admin vê este painel. Se uma chave for excluída ou expirar, ela para de funcionar na hora em todos os aparelhos.
+      </div>
       <div class="grade-form">
         <div class="campo">
-          <label for="nome-cliente">Nome do cliente</label>
-          <input id="nome-cliente" type="text" placeholder="Ex.: Maria — Lanchonete da Maria">
+          <label for="nova-chave">Nova chave</label>
+          <input id="nova-chave" type="text" placeholder="Ex.: KID-CLIENTE-1234" autocomplete="off">
+        </div>
+        <div class="campo">
+          <label for="rotulo-chave">Nome do cliente (opcional)</label>
+          <input id="rotulo-chave" type="text" placeholder="Ex.: João — Lanchonete Central" autocomplete="off">
         </div>
         <div class="campo">
           <label for="tipo-chave">Tipo da chave</label>
           <select id="tipo-chave">
-            <option value="cliente">Cliente</option>
-            <option value="admin">Admin</option>
+            <option value="cliente" selected>Cliente — só buscar leads</option>
+            <option value="admin">Admin — buscar leads + painel admin</option>
           </select>
         </div>
         <div class="campo">
-          <label for="duracao-chave">Duração</label>
+          <label for="duracao-chave">Duração da chave</label>
           <select id="duracao-chave">
             <option value="7">7 dias</option>
             <option value="30" selected>30 dias</option>
             <option value="90">90 dias</option>
-            <option value="365">365 dias</option>
-            <option value="personalizado">Personalizado</option>
+            <option value="365">365 dias (1 ano)</option>
+            <option value="custom">Personalizado…</option>
           </select>
         </div>
-        <div class="campo" id="campo-dias-personalizado" hidden>
-          <label for="dias-personalizado">Dias (personalizado)</label>
-          <input id="dias-personalizado" type="number" min="1" max="3650" placeholder="Ex.: 14">
-        </div>
-        <div class="campo">
-          <label for="nova-chave">Nova chave</label>
-          <input id="nova-chave" type="text" placeholder="Deixe em branco para gerar automática">
+        <div class="campo" id="campo-dias-custom" hidden>
+          <label for="dias-custom">Quantos dias? (personalizado)</label>
+          <input id="dias-custom" type="number" min="1" max="3650" step="1" placeholder="Ex.: 15">
         </div>
         <div class="campo campo-botao">
           <button id="botao-gerar-chave" class="botao" type="button">Gerar chave automática</button>
-          <button id="botao-criar-chave" class="botao botao-principal" type="button">Criar chave</button>
         </div>
       </div>
+      <button id="botao-criar-chave" class="botao botao-principal" type="button">Criar chave</button>
       <p id="erro-admin" class="erro" hidden></p>
-      <h3>Chaves criadas</h3>
+      <p id="sucesso-admin" class="sucesso-admin" hidden></p>
+      <h3>Chaves criadas por você</h3>
+      <p class="texto-mudo pequeno">Ficam salvas no servidor e valem em qualquer aparelho. Apagar uma chave faz ela parar de funcionar na hora.</p>
       <ul id="lista-chaves" class="lista-chaves"></ul>
       <p id="sem-chaves" class="texto-mudo">Nenhuma chave criada ainda.</p>
-      <div id="confirmar-excluir" class="aviso" hidden>
-        <p>Excluir a chave <strong id="chave-para-excluir"></strong>? Ela para de funcionar na hora.</p>
-        <button id="botao-confirmar-excluir" class="botao mini" type="button">Sim, excluir</button>
-        <button id="botao-cancelar-excluir" class="botao mini botao-fantasma" type="button">Cancelar</button>
-      </div>
     </section>
 
   </div>
 </main>
 
+
+<div id="drawer-fundo" class="drawer-fundo" hidden></div>
+<aside id="drawer" class="drawer" aria-label="Menu principal" hidden>
+  <div class="drawer-topo">
+    <span class="drawer-logo">KID <em>Leads</em></span>
+    <button id="drawer-fechar" class="drawer-x" type="button" aria-label="Fechar menu">✕</button>
+  </div>
+  <p class="drawer-chave" id="drawer-chave-txt"></p>
+  <nav class="drawer-nav">
+    <button id="aba-feedback" class="aba drawer-item" type="button">Feedback</button>
+    <button id="aba-buscar" class="aba drawer-item ativa" type="button">Buscar leads</button>
+    <button id="aba-criarsite" class="aba drawer-item" type="button">Criar site</button>
+    <button id="aba-sites" class="aba drawer-item" type="button">Sites gerados</button>
+    <button id="aba-contatos" class="aba drawer-item" type="button">Meus contatos</button>
+    <button id="aba-financeiro" class="aba drawer-item" type="button">Financeiro</button>
+    <div class="drawer-divisor">Suas ferramentas</div>
+    <button id="aba-favoritos" class="aba drawer-item" type="button">★ Favoritos</button>
+    <button id="aba-funil" class="aba drawer-item" type="button">Funil de vendas</button>
+    <button id="aba-historico" class="aba drawer-item" type="button">Histórico</button>
+    <button id="aba-agente" class="aba drawer-item" type="button">Agente de Vendas</button>
+    <button id="aba-admin" class="aba drawer-item" type="button" hidden>Admin</button>
+    <button id="botao-sair" class="aba drawer-item aba-sair" type="button">Sair</button>
+  </nav>
+</aside>
+
+<div id="modal-abordagem" class="modal-previa" hidden>
+  <div class="modal-caixa modal-abordagem-caixa">
+    <div class="abord-head">
+      <div>
+        <p class="abord-kicker">Abordagem automática</p>
+        <h2 id="abordagem-titulo">Lead</h2>
+        <p id="abordagem-subtitulo" class="abord-sub">Mensagem personalizada gerada na hora para este comércio.</p>
+      </div>
+      <button id="fechar-abordagem" class="botao mini" type="button" style="flex-shrink:0">Fechar ✕</button>
+    </div>
+    <div class="abord-corpo">
+      <div id="abordagem-selos" class="abord-info"></div>
+      <p id="abordagem-telefone" class="abord-fone"></p>
+      <p id="abordagem-endereco" class="abord-end"></p>
+      <p id="abordagem-horario" class="abord-end">Horário de funcionamento: —</p>
+      <div class="passo-box">
+        <p class="passo-kicker">Primeiro passo</p>
+        <h3 style="margin:0 0 6px">Fale com o dono antes</h3>
+        <p style="margin:0 0 10px">Antes de criar qualquer coisa, fale com o dono usando as mensagens prontas de abordagem. Só crie o site quando ele demonstrar interesse — assim você não perde tempo nem créditos.</p>
+        <button id="btn-mensagens-abordagem" class="botao botao-principal" type="button" style="width:auto;margin-top:0">Mensagens de abordagem</button>
+      </div>
+      <div class="detalhe-secao">
+        <h3>Valor sugerido e cadastro</h3>
+        <p style="margin:4px 0">Valor sugerido: <strong id="detalhe-valor" class="valor-sugerido">—</strong></p>
+        <p class="texto-mudo pequeno" style="margin:2px 0">Sugestão da ferramenta pelo potencial do lead e pelo seu serviço — o preço final é você quem decide.</p>
+        <p style="margin:4px 0">Adicionado em: <strong id="detalhe-data">—</strong></p>
+      </div>
+      <div class="detalhe-secao">
+        <h3>Canais encontrados</h3>
+        <div id="detalhe-canais" class="canais-lista"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+          <button id="detalhe-copiar-fone" class="botao mini" type="button">Copiar telefone</button>
+          <a id="detalhe-maps" class="botao mini" href="#" target="_blank" rel="noopener">Abrir no Maps</a>
+          <a id="detalhe-google" class="botao mini" href="#" target="_blank" rel="noopener">Ver no Google (avaliações)</a>
+        </div>
+      </div>
+      <div class="detalhe-secao">
+        <h3>Perfil no Instagram</h3>
+        <div id="detalhe-insta" class="insta-box"></div>
+      </div>
+      <label for="abordagem-modelo">Estilo da abordagem</label>
+      <select id="abordagem-modelo">
+        <option value="automatica" selected>Automática — ideal para este lead</option>
+        <option value="padrao">Padrão — prévia grátis</option>
+        <option value="direta">Direta e curta</option>
+        <option value="social">Rede social, sem site</option>
+        <option value="previa">Com prévia do site pronta</option>
+      </select>
+      <label for="abordagem-texto" style="margin-top:14px">Mensagem pronta — revise se quiser antes de enviar</label>
+      <textarea id="abordagem-texto" rows="7"></textarea>
+      <p class="texto-mudo pequeno" style="margin:8px 0 0">Ao tocar em WhatsApp, a conversa abre já com essa mensagem preenchida para este número. O lead é marcado como Contatado automaticamente.</p>
+      <div id="estrategia-box" class="estrategia-box" hidden></div>
+      <div class="detalhe-secao">
+        <h3>Como o site vai sair</h3>
+        <div id="como-cores" class="como-cores"></div>
+        <ul class="como-lista">
+          <li><strong>Fotos reais:</strong> quando o comércio tem foto cadastrada no mapa, ela aparece no card dele (quando não tem, o card mostra “Sem foto no mapa”); no site, entram as fotos reais que o dono já usa no Google e nas redes sociais.</li>
+          <li><strong>Cores:</strong> paleta escolhida para este tipo de negócio, mostrada nas amostras acima.</li>
+          <li><strong>Nota e avaliações do Google:</strong> o site traz a seção de avaliações com link para o perfil real do negócio no Google — confira a nota no botão “Ver no Google (avaliações)” acima.</li>
+          <li><strong>Depoimentos:</strong> seção pronta para colar os depoimentos verdadeiros dos clientes.</li>
+          <li><strong>Seções do site:</strong> Sobre, Serviços e Contato, com botão direto de WhatsApp.</li>
+        </ul>
+        <button id="opus-toggle" class="filtro-toggle" type="button" aria-pressed="false"><span class="check-box" aria-hidden="true"></span><span><strong>Usar Opus 5</strong> — site melhor e mais completo: seção feita sob medida para o nicho, cardápio, tabela de preços, etapas de atendimento, marca e tipografia definidas e perguntas frequentes. (10 créditos; normal: 5)</span></button>
+        <button id="detalhe-criar-site" class="botao botao-principal" type="button">Criar site deste lead</button>
+        <div id="site-progresso" class="progresso-box" hidden><div class="progresso-trilha"><div id="site-progresso-fill" class="progresso-fill"></div></div><p id="site-progresso-txt" class="texto-mudo pequeno">Criando o site…</p></div>
+        <p id="site-erro" class="erro" hidden></p>
+        <div id="site-pronto" class="site-pronto" hidden>
+          <p style="margin:0"><strong>Site pronto!</strong> Criado em menos de um minuto e salvo em “Sites gerados”, para você abrir de novo quando quiser.</p>
+          <div class="site-pronto-acoes">
+            <button id="site-pronto-ver" class="botao" type="button">Ver site</button>
+            <button id="site-pronto-publicar" class="botao" type="button">Publicar</button>
+            <button id="site-pronto-mensagem" class="botao botao-whatsapp" type="button">Mensagem</button>
+            <button id="site-pronto-pdf" class="botao" type="button">Baixar PDF</button>
+          </div>
+          <p class="texto-mudo pequeno" style="margin:8px 0 0">Use “Mensagem” para avisar o dono pelo WhatsApp, ou “Baixar PDF” para mandar o arquivo pelo WhatsApp ou e-mail.</p>
+        </div>
+      </div>
+      <div class="abord-acoes">
+        <a id="abordagem-whats" class="botao botao-whatsapp botao-grande-whats" href="#" target="_blank" rel="noopener">Enviar no WhatsApp agora →</a>
+        <div class="abord-secundarios">
+          <button id="abordagem-copiar" class="botao" type="button">Copiar abordagem</button>
+          <button id="abordagem-estrategia" class="botao" type="button">Ver estratégia</button>
+          <button id="abordagem-previa" class="botao botao-previa" type="button">Ver prévia do site</button>
+          <button id="abordagem-agente" class="botao" type="button">Pedir ajuda ao Agente de Vendas</button>
+        </div>
+      </div>
+      <p id="abordagem-sem-fone" class="erro" hidden>Este lead não tem celular no mapa, então não dá para abrir o WhatsApp direto. Use “Buscar telefone no Google” no card para achar o número.</p>
+    </div>
+  </div>
+</div>
+
+<div id="modal-previa" class="modal-previa" hidden>
+  <div class="modal-caixa">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><h2 style="margin:0">Prévia do site</h2><button id="fechar-previa" class="botao mini" type="button">Fechar ✕</button></div>
+    <p class="texto-mudo pequeno">Prévia simples gerada na hora com os dados do lead. Baixe o arquivo e envie para o cliente ver como ficaria o site dele.</p>
+    <div id="previa-conteudo"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px"><button id="baixar-previa" class="botao botao-principal" type="button" style="flex:1">Baixar prévia (.html)</button><button id="copiar-previa-msg" class="botao" type="button" style="flex:1">Copiar mensagem da prévia</button></div>
+  </div>
+</div>
+
+<div id="modal-mensagens" class="modal-previa" hidden>
+  <div class="modal-caixa modal-abordagem-caixa">
+    <div class="abord-head">
+      <div>
+        <p class="abord-kicker">Mensagens prontas</p>
+        <h2 id="mensagens-titulo">Mensagens de abordagem</h2>
+        <p class="abord-sub">Primeiro contato, seguimento e roteiro de ligação — copie ou envie direto.</p>
+      </div>
+      <button id="fechar-mensagens" class="botao mini" type="button" style="flex-shrink:0">Fechar ✕</button>
+    </div>
+    <div class="abord-corpo">
+      <div class="msg-tabs">
+        <button class="msg-tab ativa" type="button" data-msgtab="primeiro">Primeiro contato</button>
+        <button class="msg-tab" type="button" data-msgtab="seguimento">Seguimento</button>
+        <button class="msg-tab" type="button" data-msgtab="ligacao">Ligação</button>
+      </div>
+      <textarea id="mensagens-texto" rows="9"></textarea>
+      <div class="abord-acoes">
+        <a id="mensagens-whats" class="botao botao-whatsapp botao-grande-whats" href="#" target="_blank" rel="noopener">Enviar no WhatsApp →</a>
+        <button id="mensagens-copiar" class="botao" type="button">Copiar mensagem</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="modal-site" class="modal-previa" hidden>
+  <div class="modal-caixa modal-site-caixa">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><h2 id="site-titulo" style="margin:0">Site gerado</h2><button id="fechar-site" class="botao mini" type="button">Fechar ✕</button></div>
+    <iframe id="site-frame" class="site-frame" title="Site gerado"></iframe>
+    <div class="site-pronto-acoes">
+      <button id="site-acoes-publicar" class="botao" type="button">Publicar</button>
+      <button id="site-acoes-mensagem" class="botao botao-whatsapp" type="button">Mensagem</button>
+      <button id="site-acoes-pdf" class="botao" type="button">Baixar PDF</button>
+      <button id="site-acoes-baixar" class="botao" type="button">Baixar site (.html)</button>
+    </div>
+  </div>
+</div>
+
 <footer class="rodape">
-  <p>KID Leads • Busca grátis com OpenStreetMap (Nominatim + Overpass) • Sem Google pago, sem mensalidade.</p>
+  <p>KID Leads • Busca grátis com OpenStreetMap • Sem Google pago, sem mensalidade.</p>
   <p class="texto-mudo pequeno">O OpenStreetMap nem sempre tem o telefone do comércio — por isso algumas listas ficam menores que no Google. Confira o número antes de enviar a mensagem.</p>
 </footer>
 
-<script src="app.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="app.js" defer></script>
 </body>
 </html>
