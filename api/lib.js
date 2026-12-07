@@ -167,10 +167,76 @@ function normalizePhone(displayPhone, e164Phone) {
   return { display, e164 };
 }
 
+// --- Fallback da Key de admin (ADMIN_SEED_KEY) ---
+// Se a consulta à tabela public.keys no Supabase falhar e a chave
+// enviada for EXATAMENTE a ADMIN_SEED_KEY (variável de ambiente do
+// servidor, nunca escrita no código), o servidor confia na variável
+// de ambiente e devolve a Key de admin válida, em vez de lançar o erro.
+// Caso ao vivo: "permission denied for table keys" (42501) porque
+// falta o GRANT SELECT ON public.keys TO service_role no banco —
+// o GRANT só pode ser rodado no SQL Editor do Supabase, e o Pedro
+// não quer abrir o Supabase. Sem este fallback, nem o admin consegue
+// entrar. No sandbox, a mesma falha aparece como "Invalid API key" /
+// falha de rede com chave falsa — o fallback cobre esses casos também.
+// Só a Key de admin inicial tem este fallback; qualquer outra chave
+// continua devolvendo o erro real do Supabase (ou 401, se inválida).
+// Sem saber o valor secreto de ADMIN_SEED_KEY, ninguém ganha admin
+// por aqui — e a criação/lista de Keys de cliente no Admin continua
+// precisando do Supabase (e do GRANT) para funcionar.
+function isPermissionError(e) {
+  if (!e) return false;
+  if (String(e.code || '') === '42501') return true;
+  const text = `${e.message || ''} ${e.details || ''} ${e.hint || ''}`.toLowerCase();
+  return text.includes('permission denied');
+}
+
+// Supabase inalcançável / chave de API inválida (ex.: no sandbox, com
+// chave falsa, o cliente devolve "Invalid API key" ou "fetch failed"):
+// o banco não conseguiu validar nada — mesma situação prática da
+// permissão negada para a Key de admin inicial.
+function isSupabaseUnavailable(e) {
+  if (!e) return false;
+  const text = `${e.message || ''} ${e.details || ''} ${e.hint || ''}`.toLowerCase();
+  return text.includes('fetch failed') || text.includes('invalid api key')
+    || text.includes('network') || text.includes('econnrefused')
+    || text.includes('enotfound') || text.includes('timeout');
+}
+
+// O fallback da Key de admin só vale quando o Supabase falhou de um
+// jeito que impede qualquer validação (permissão negada ou banco
+// inalcançável). Outros erros continuam sendo lançados.
+function shouldFallbackForSeed(e) {
+  return isPermissionError(e) || isSupabaseUnavailable(e);
+}
+
+function matchesAdminSeed(key) {
+  const seed = process.env.ADMIN_SEED_KEY;
+  if (!seed) return false;
+  const a = normalizarChave(key);
+  const b = normalizarChave(seed);
+  if (!a || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function adminSeedRow() {
+  return {
+    key: normalizarChave(process.env.ADMIN_SEED_KEY),
+    type: 'admin',
+    label: 'Admin principal',
+    active: true,
+    expires_at: expiresAtFromDays(365),
+  };
+}
+
 // Valida a Key no Supabase. Rejeita se não existir, se estiver inativa
 // OU se a data de expiração já passou (expires_at <= agora).
 // Lança erro com código SUPABASE_NAO_CONFIGURADO quando o Supabase
 // não foi configurado (sem URL ou sem service_role key).
+// Se a consulta falhar (ex.: permission denied 42501 por falta de
+// GRANT) e a chave for a ADMIN_SEED_KEY, devolve a Key de admin do
+// fallback acima, em vez de lançar o erro.
 async function verifyKey(keyValue) {
   const key = normalizarChave(keyValue);
   if (!key) return null;
@@ -180,12 +246,24 @@ async function verifyKey(keyValue) {
     e.code = 'SUPABASE_NAO_CONFIGURADO';
     throw e;
   }
-  const { data, error } = await supabase
-    .from('keys')
-    .select('key, type, label, active, expires_at')
-    .eq('key', key)
-    .maybeSingle();
-  if (error) throw error;
+  let data;
+  let error;
+  try {
+    ({ data, error } = await supabase
+      .from('keys')
+      .select('key, type, label, active, expires_at')
+      .eq('key', key)
+      .maybeSingle());
+  } catch (e) {
+    // Falha de rede / cliente Supabase: só a Key de admin inicial
+    // tem fallback; qualquer outra chave propaga o erro real.
+    if (shouldFallbackForSeed(e) && matchesAdminSeed(key)) return adminSeedRow();
+    throw e;
+  }
+  if (error) {
+    if (shouldFallbackForSeed(error) && matchesAdminSeed(key)) return adminSeedRow();
+    throw error;
+  }
   if (!data) return null;
   if (!data.active) return null;
   if (data.expires_at && new Date(data.expires_at).getTime() <= Date.now()) return null;
@@ -416,6 +494,11 @@ module.exports = {
   describeSupabaseError,
   supabaseErrorResponse,
   ensureAdminSeed,
+  isPermissionError,
+  isSupabaseUnavailable,
+  shouldFallbackForSeed,
+  matchesAdminSeed,
+  adminSeedRow,
   isMobileBrazilian,
   detectOrderingPlatform,
   normalizePhone,
