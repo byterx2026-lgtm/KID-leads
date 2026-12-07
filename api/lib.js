@@ -357,22 +357,24 @@ const NICHE_LABELS = {
 };
 
 const OVERPASS_MIRRORS = [
-  // Ordem: o espelho mais rápido nos testes de dezembro/2026 primeiro.
-  // ATENÇÃO: overpass.kumi.systems e overpass.private.coffee estavam
-  // devolvendo HTTP 200 com página XML de erro ("runtime error: open64:
-  // No such file or directory /opt/osm/db//osm3s_osm_base") — o banco
-  // deles está quebrado. Por isso ficam por último na lista: eles
-  // falham rápido (0,8 s) e não atrapalham os outros, e voltam a
-  // funcionar sozinhos se o banco deles for consertado. O mail.ru só
-  // funciona no caminho /api/interpreter (o caminho sem ele devolve
-  // 405). Nenhum espelho aqui é pago.
-  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+  // Ordem de tentativa (a consulta é em paralelo e vence o mais rápido).
+  // mail.ru: o caminho SEM /api/interpreter devolve 405; COM
+  // /api/interpreter o endpoint existe (400 sem parâmetro = vivo).
+  // kumi/private.coffee devolviam XML de erro com HTTP 200 quando o
+  // banco deles estava quebrado — lerJsonSeguro trata isso como falha
+  // do espelho, sem quebrar a busca. Nenhum espelho aqui é pago.
   'https://overpass-api.de/api/interpreter',
-  'https://overpass.nchc.org.tw/api/interpreter',
-  'https://overpass.osm.ch/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
+  'https://overpass.nchc.org.tw/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ];
+
+// Chaves de telefone do OSM: o negócio pode ter o número em "phone",
+// "contact:phone" ou "contact:mobile". A busca é phone-first: só
+// pede ao Overpass comércios que TENHAM uma dessas tags, para a lista
+// não vir cheia de comércios sem telefone.
+const PHONE_KEYS = ['phone', 'contact:phone', 'contact:mobile'];
 
 // fetch com tempo limite. O fetch do Node 18+ aceita AbortSignal.timeout.
 async function fetchComTempo(url, opcoes, tempoMs) {
@@ -652,12 +654,18 @@ async function searchPlacesOSM({ region, neighborhood, niche, quantity, radiusKm
   }
   const radiusM = Math.min(Math.max((parseInt(radiusKm, 10) || 10) * 1000, 1000), 50000);
   const filters = NICHE_OSM_FILTERS[nicho] || NICHE_OSM_FILTERS.outro;
+  // Phone-first: cada filtro de nicho é cruzado com cada chave de
+  // telefone — só voltam comércios que têm telefone cadastrado no mapa.
+  // Leve: timeout 15 s no servidor Overpass e no máximo 50 resultados.
   const clauses = filters.flatMap(([k, v, cuisine]) => {
     const tag = v ? `["${k}"="${v}"]` : `["${k}"]`;
     const cui = cuisine ? `["cuisine"~"${cuisine}"]` : '';
-    return [`node${tag}${cui}(around:${radiusM},${lat},${lon});`, `way${tag}${cui}(around:${radiusM},${lat},${lon});`];
+    return PHONE_KEYS.flatMap((pk) => [
+      `node${tag}${cui}["${pk}"](around:${radiusM},${lat},${lon});`,
+      `way${tag}${cui}["${pk}"](around:${radiusM},${lat},${lon});`,
+    ]);
   }).join('\n  ');
-  const query = `[out:json][timeout:25];\n(\n  ${clauses}\n);\nout center 200;`;
+  const query = `[out:json][timeout:15];\n(\n  ${clauses}\n);\nout center 50;`;
 
   // 2 rodadas em paralelo (15 s cada): se a 1ª falhar em todos os
   // espelhos, tenta de novo — o overpass-api.de costuma voltar
