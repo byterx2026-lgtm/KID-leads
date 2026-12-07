@@ -357,7 +357,19 @@ const NICHE_LABELS = {
 };
 
 const OVERPASS_MIRRORS = [
+  // Ordem: o espelho mais rápido nos testes de dezembro/2026 primeiro.
+  // ATENÇÃO: overpass.kumi.systems e overpass.private.coffee estavam
+  // devolvendo HTTP 200 com página XML de erro ("runtime error: open64:
+  // No such file or directory /opt/osm/db//osm3s_osm_base") — o banco
+  // deles está quebrado. Por isso ficam por último na lista: eles
+  // falham rápido (0,8 s) e não atrapalham os outros, e voltam a
+  // funcionar sozinhos se o banco deles for consertado. O mail.ru só
+  // funciona no caminho /api/interpreter (o caminho sem ele devolve
+  // 405). Nenhum espelho aqui é pago.
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
   'https://overpass-api.de/api/interpreter',
+  'https://overpass.nchc.org.tw/api/interpreter',
+  'https://overpass.osm.ch/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
 ];
@@ -375,26 +387,124 @@ async function fetchComTempo(url, opcoes, tempoMs) {
   }
 }
 
+function esperar(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// --- Parse JSON seguro (correção do erro "Unexpected token '<'") ---
+// Espelhos do Overpass devolvem página de erro em XML/HTML com HTTP 200
+// (ex.: kumi: "<?xml version..." com "runtime error: open64...") e o
+// Nominatim pode devolver página HTML de erro quando é limitado.
+// res.json() direto quebra com "Unexpected token '<', ..." e esse erro
+// cru chegava até a tela do Pedro. Aqui, qualquer resposta que não seja
+// JSON vira falha daquele serviço (nunca uma exceção crua com "<") e o
+// chamador tenta o próximo espelho / o fallback por nome.
+async function lerJsonSeguro(res) {
+  const texto = await res.text();
+  const t = texto.trim();
+  if (!t.startsWith('{') && !t.startsWith('[')) {
+    const e = new Error('RESPOSTA_NAO_JSON');
+    e.code = 'RESPOSTA_NAO_JSON';
+    throw e;
+  }
+  try {
+    return JSON.parse(t);
+  } catch (e) {
+    const err = new Error('RESPOSTA_NAO_JSON');
+    err.code = 'RESPOSTA_NAO_JSON';
+    throw err;
+  }
+}
+
+// Mensagem final para o Pedro: português simples, sem "Unexpected
+// token", sem "<", sem pilha de erro. Nunca devolve o erro cru.
+function erroBuscaAmigavel(e) {
+  if (e && String(e.message || '').includes('REGIAO_NAO_ENCONTRADA_OSM')) {
+    return 'Não encontrei essa região. Confira o nome da cidade e tente de novo.';
+  }
+  return 'A busca gratuita está indisponível no momento. Tente de novo em alguns minutos.';
+}
+
+// Extrai telefone/site das extratags do Nominatim (tags do OSM).
+// Nunca inventa telefone: só devolve o que o mapa realmente tem.
+function telefoneDeExtratags(extratags) {
+  const t = extratags || {};
+  const raw = t['contact:phone'] || t.phone || t['contact:mobile'] || t.telephone || t['contact:telephone'] || '';
+  const website = t.website || t['contact:website'] || '';
+  return { rawPhone: String(raw || ''), website: String(website || '') };
+}
+
+function leadDeTags({ name, address, rawPhone, phone, displayPhone, website, region, neighborhood }) {
+  // Aceita tanto { rawPhone } (Overpass/Nominatim) quanto um lead já
+  // montado { phone, displayPhone } (2ª passada do fallback).
+  const firstPhone = String(rawPhone || displayPhone || phone || '').split(';')[0].trim();
+  const { display, e164 } = normalizePhone(firstPhone, '');
+  const platform = detectOrderingPlatform(website);
+  const hasSite = Boolean(website) || Boolean(platform);
+  return {
+    name,
+    address: address || region,
+    neighborhood: neighborhood || '',
+    phone: e164 || '',
+    displayPhone: display || '',
+    rating: null,
+    website: website || null,
+    orderingPlatform: platform || null,
+    hasSite,
+    status: 'Novo',
+  };
+}
+
+// Divide itens (do Overpass ou do Nominatim) em leads com celular,
+// excluídos (com site) e sem-telefone. NENHUM comércio com nome é
+// descartado: quem não tem celular válido vai para noPhone, com o
+// telefone fixo e o site que existirem no mapa.
+function dividirPorTelefone(itens, region, neighborhood, wanted) {
+  const leads = [];
+  const excluded = [];
+  const noPhone = [];
+  const seen = new Set();
+  for (const it of itens || []) {
+    const lead = leadDeTags({ ...it, region, neighborhood });
+    if (!lead.name) continue;
+    const chave = `${lead.name.toLowerCase()}|${lead.phone || lead.address}`;
+    if (seen.has(chave)) continue;
+    seen.add(chave);
+    if (lead.phone && isMobileBrazilian(lead.displayPhone, lead.phone)) {
+      if (lead.hasSite) excluded.push(lead);
+      else leads.push(lead);
+    } else {
+      noPhone.push(lead);
+    }
+  }
+  return {
+    leads: leads.slice(0, wanted),
+    excluded: excluded.slice(0, wanted),
+    noPhone: noPhone.slice(0, 100),
+  };
+}
+
 async function geocodeOSM(query) {
   const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`;
   const res = await fetchComTempo(url, { headers: { 'User-Agent': OSM_USER_AGENT } });
   if (!res.ok) throw new Error(`NOMINATIM_ERRO_${res.status}`);
-  const data = await res.json();
+  const data = await lerJsonSeguro(res);
   if (!data.length) throw new Error('REGIAO_NAO_ENCONTRADA_OSM');
   return { lat: parseFloat(data[0].lat), lon: parseFloat(data[0].lon) };
 }
 
 // Fallback por nome: busca no Nominatim e devolve comércios reais
-// (nome + endereço), SEM telefone — nenhum número é inventado.
+// (nome + endereço). Com extratags=1, quando o mapa tem telefone ou
+// site cadastrado eles já vêm junto — nenhum número é inventado.
 async function searchByName({ region, neighborhood, niche, quantity }) {
   const rotulo = NICHE_LABELS[niche] || NICHE_LABELS.outro;
   const texto = [rotulo, neighborhood, region].filter(Boolean).join(' ');
-  const url = `https://nominatim.openstreetmap.org/search?format=json&limit=50&q=${encodeURIComponent(texto)}`;
+  const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&extratags=1&addressdetails=1&limit=50&q=${encodeURIComponent(texto)}`;
   const res = await fetchComTempo(url, { headers: { 'User-Agent': OSM_USER_AGENT } });
   if (!res.ok) throw new Error(`NOMINATIM_ERRO_${res.status}`);
-  const data = await res.json();
+  const data = await lerJsonSeguro(res);
   const vistos = new Set();
-  const noPhone = [];
+  const itens = [];
   const wanted = Math.min(Math.max(parseInt(quantity, 10) || 10, 1), 50);
   for (const item of data || []) {
     const name = String(item.name || (item.display_name || '').split(',')[0] || '').trim();
@@ -402,26 +512,143 @@ async function searchByName({ region, neighborhood, niche, quantity }) {
     const chave = name.toLowerCase();
     if (vistos.has(chave)) continue;
     vistos.add(chave);
-    noPhone.push({ name, address: item.display_name || region });
-    if (noPhone.length >= wanted) break;
+    const { rawPhone, website } = telefoneDeExtratags(item.extratags);
+    itens.push({ name, address: item.display_name || region, rawPhone, website });
+    if (itens.length >= wanted * 2) break;
   }
-  return noPhone;
+  return itens;
+}
+
+// Enriquece os sem-telefone do fallback: para cada nome, uma busca
+// por nome no Nominatim com extratags, tentando achar o telefone que
+// a busca geral não trouxe. Respeita o limite do Nominatim (1 req/s):
+// sequencial, com pausa de 1 s entre as consultas. Nunca inventa
+// telefone — só usa o que o mapa devolve.
+async function enriquecerTelefones(noPhone, region, quantity) {
+  const wanted = Math.min(Math.max(parseInt(quantity, 10) || 10, 1), 50);
+  const alvos = (noPhone || []).slice(0, wanted);
+  const restantes = (noPhone || []).slice(wanted);
+  const achados = [];
+  for (const item of alvos) {
+    try {
+      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&extratags=1&addressdetails=1&limit=3&q=${encodeURIComponent(`${item.name}, ${region}`)}`;
+      const res = await fetchComTempo(url, { headers: { 'User-Agent': OSM_USER_AGENT } }, 8000);
+      if (res.ok) {
+        const data = await lerJsonSeguro(res);
+        const melhor = (data || []).find((d) => String(d.name || '').toLowerCase().includes(item.name.toLowerCase().split(' ')[0])) || (data || [])[0];
+        if (melhor) {
+          const { rawPhone, website } = telefoneDeExtratags(melhor.extratags);
+          if (rawPhone || website) {
+            achados.push({ name: item.name, address: melhor.display_name || item.address, rawPhone: rawPhone || item.displayPhone || item.phone || '', website: website || item.website || '' });
+            await esperar(1000);
+            continue;
+          }
+        }
+      }
+    } catch (e) {
+      // Falha de enriquecimento de UM comércio não derruba a busca.
+    }
+    achados.push(item);
+    await esperar(1000);
+  }
+  return achados.concat(restantes);
+}
+
+// Consulta o Overpass em TODOS os espelhos ao mesmo tempo e fica com
+// o primeiro que devolver JSON válido com "elements". Antes, os
+// espelhos eram tentados um por vez com 25 s cada — o lento travava
+// a busca e o servidor (Vercel) matava a requisição antes do fim.
+// Em paralelo, o espelho mais rápido vence (em geral 1–8 s) e os
+// espelhos mortos (XML de erro, 502, 405) falham rápido sem travar
+// os outros. Se nenhum devolver JSON válido, tenta uma 2ª rodada.
+async function consultarOverpass(query, tempoMs) {
+  const limite = tempoMs || 15000;
+  const tentativas = OVERPASS_MIRRORS.map((espelho) => (async () => {
+    const controle = new AbortController();
+    const timer = setTimeout(() => controle.abort(), limite);
+    try {
+      const res = await fetch(espelho, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': OSM_USER_AGENT },
+        body: `data=${encodeURIComponent(query)}`,
+        signal: controle.signal,
+      });
+      if (!res.ok) throw new Error(`OVERPASS_ERRO_${res.status}`);
+      const json = await lerJsonSeguro(res);
+      if (!json || !Array.isArray(json.elements)) throw new Error('OVERPASS_RESPOSTA_INVALIDA');
+      // Espelho que devolve JSON válido mas com 0 elementos (ex.:
+      // overpass.osm.ch devolveu 0 para Joinville, que tem ~150
+      // comércios) NÃO vale como sucesso: o banco dele está
+      // incompleto/desatualizado. Trata como falha e deixa os outros
+      // espelhos tentarem. Só vale 0 se todos concordarem (cidade
+      // realmente sem comércios do nicho) — aí o fallback por nome
+      // decide.
+      if (!json.elements.length) throw new Error('OVERPASS_SEM_ELEMENTOS');
+      return { espelho, json };
+    } finally {
+      clearTimeout(timer);
+    }
+  })());
+  return new Promise((resolve, reject) => {
+    let falhas = 0;
+    let ultimoErro = null;
+    let resolvido = false;
+    tentativas.forEach((p) => {
+      p.then((r) => {
+        if (!resolvido) {
+          resolvido = true;
+          console.log(`Overpass OK via ${r.espelho} (${(r.json.elements || []).length} elementos)`);
+          resolve(r);
+        }
+      }).catch((e) => {
+        ultimoErro = e;
+        falhas += 1;
+        if (falhas === tentativas.length && !resolvido) reject(ultimoErro || new Error('OVERPASS_FALHOU'));
+      });
+    });
+  });
 }
 
 async function searchPlacesOSM({ region, neighborhood, niche, quantity, radiusKm }) {
   const nicho = niche === 'loja_roupas' ? 'loja' : niche; // normaliza para o filtro do v2
   const place = [neighborhood, region].filter(Boolean).join(', ');
+  const wanted = Math.min(Math.max(parseInt(quantity, 10) || 10, 1), 50);
+
+  // Fallback por nome (com enriquecimento de telefone). Se até ele
+  // falhar, devolve lista vazia com aviso em português — nunca joga
+  // erro cru ("Unexpected token") para a tela do Pedro.
+  async function fallbackPorNome() {
+    try {
+      const itens = await searchByName({ region, neighborhood, niche: nicho, quantity });
+      const dividido = dividirPorTelefone(itens, region, neighborhood, wanted);
+      const enriquecidos = await enriquecerTelefones(dividido.noPhone, region, quantity);
+      const dividido2 = dividirPorTelefone(enriquecidos, region, neighborhood, wanted);
+      return {
+        leads: dividido.leads.concat(dividido2.leads).slice(0, wanted),
+        excluded: dividido.excluded.concat(dividido2.excluded).slice(0, wanted),
+        noPhone: dividido2.noPhone,
+        totalFound: itens.length,
+        source: 'openstreetmap',
+        fallback: true,
+        aviso: 'Lista parcial: a busca completa estava indisponível, mostrando comércios encontrados pelo nome — alguns podem estar sem telefone no mapa.',
+      };
+    } catch (e) {
+      console.log('Fallback por nome falhou:', erroBuscaAmigavel(e));
+      return {
+        leads: [], excluded: [], noPhone: [], totalFound: 0,
+        source: 'openstreetmap', fallback: true,
+        aviso: erroBuscaAmigavel(e),
+      };
+    }
+  }
+
   let lat;
   let lon;
-  let geocodificado = true;
   try {
     ({ lat, lon } = await geocodeOSM(place));
   } catch (e) {
-    geocodificado = false;
-  }
-  if (!geocodificado) {
-    const noPhone = await searchByName({ region, neighborhood, niche: nicho, quantity });
-    return { leads: [], excluded: [], noPhone, totalFound: noPhone.length, source: 'openstreetmap', fallback: true };
+    console.log('Geocodificação falhou, usando fallback por nome:', erroBuscaAmigavel(e));
+    return fallbackPorNome();
   }
   const radiusM = Math.min(Math.max((parseInt(radiusKm, 10) || 10) * 1000, 1000), 50000);
   const filters = NICHE_OSM_FILTERS[nicho] || NICHE_OSM_FILTERS.outro;
@@ -430,72 +657,44 @@ async function searchPlacesOSM({ region, neighborhood, niche, quantity, radiusKm
     const cui = cuisine ? `["cuisine"~"${cuisine}"]` : '';
     return [`node${tag}${cui}(around:${radiusM},${lat},${lon});`, `way${tag}${cui}(around:${radiusM},${lat},${lon});`];
   }).join('\n  ');
-  const query = `[out:json][timeout:25];\n(\n  ${clauses}\n);\nout center 100;`;
+  const query = `[out:json][timeout:25];\n(\n  ${clauses}\n);\nout center 200;`;
 
-  // Tenta os 3 espelhos do Overpass, um por vez, 25 s cada.
+  // 2 rodadas em paralelo (15 s cada): se a 1ª falhar em todos os
+  // espelhos, tenta de novo — o overpass-api.de costuma voltar
+  // depois de um 502 de capacidade.
   let data = null;
   let ultimoErro = null;
-  for (const espelho of OVERPASS_MIRRORS) {
+  for (let rodada = 1; rodada <= 2; rodada += 1) {
     try {
-      const res = await fetchComTempo(espelho, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': OSM_USER_AGENT },
-        body: `data=${encodeURIComponent(query)}`,
-      }, 25000);
-      if (!res.ok) { ultimoErro = new Error(`OVERPASS_ERRO_${res.status}`); continue; }
-      const json = await res.json();
-      if (!json || !Array.isArray(json.elements)) { ultimoErro = new Error('OVERPASS_RESPOSTA_INVALIDA'); continue; }
-      data = json;
+      const r = await consultarOverpass(query, 15000);
+      data = r.json;
       break;
     } catch (e) {
       ultimoErro = e;
-      continue;
+      console.log(`Overpass rodada ${rodada} falhou em todos os espelhos:`, String(e.message || e));
     }
   }
   if (!data) {
-    // Todos os espelhos falharam: cai no fallback por nome.
-    const noPhone = await searchByName({ region, neighborhood, niche: nicho, quantity });
-    if (noPhone.length) {
-      return { leads: [], excluded: [], noPhone, totalFound: noPhone.length, source: 'openstreetmap', fallback: true };
-    }
-    throw ultimoErro || new Error('OVERPASS_FALHOU');
+    // Todos os espelhos falharam nas 2 rodadas: cai no fallback por nome.
+    console.log('Overpass falhou, usando fallback por nome. Último erro:', String((ultimoErro && ultimoErro.message) || ultimoErro));
+    return fallbackPorNome();
   }
   const elements = data.elements || [];
-  const seen = new Set();
-  const leads = [];
-  const excluded = [];
-  const wanted = Math.min(Math.max(parseInt(quantity, 10) || 10, 1), 50);
-  for (const el of elements) {
+  const itens = elements.map((el) => {
     const tags = el.tags || {};
-    const name = tags.name || '';
-    if (!name) continue;
-    const rawPhone = tags['contact:phone'] || tags.phone || tags['contact:mobile'] || '';
-    const firstPhone = String(rawPhone).split(';')[0].trim();
-    const { display, e164 } = normalizePhone(firstPhone, '');
-    if (!display || !isMobileBrazilian(display, e164)) continue;
-    const dedupeKey = `${name.toLowerCase()}|${e164}`;
-    if (seen.has(dedupeKey)) continue;
-    seen.add(dedupeKey);
-    const website = tags.website || tags['contact:website'] || '';
-    const platform = detectOrderingPlatform(website);
-    const hasSite = Boolean(website) || Boolean(platform);
-    const lead = {
-      name,
-      address: [tags['addr:street'], tags['addr:housenumber'], tags['addr:suburb'] || tags['addr:neighbourhood']].filter(Boolean).join(', ') || region,
-      neighborhood: neighborhood || '',
-      phone: e164,
-      displayPhone: display,
-      rating: null,
-      website: website || null,
-      orderingPlatform: platform || null,
-      hasSite,
-      status: 'Novo',
+    const { rawPhone, website } = {
+      rawPhone: tags['contact:phone'] || tags.phone || tags['contact:mobile'] || '',
+      website: tags.website || tags['contact:website'] || '',
     };
-    if (hasSite) excluded.push(lead);
-    else leads.push(lead);
-    if (leads.length >= wanted && excluded.length >= wanted) break;
-  }
-  return { leads: leads.slice(0, wanted), excluded, noPhone: [], totalFound: elements.length, source: 'openstreetmap', fallback: false };
+    return {
+      name: tags.name || '',
+      address: [tags['addr:street'], tags['addr:housenumber'], tags['addr:suburb'] || tags['addr:neighbourhood']].filter(Boolean).join(', ') || region,
+      rawPhone,
+      website,
+    };
+  }).filter((it) => it.name);
+  const dividido = dividirPorTelefone(itens, region, neighborhood, wanted);
+  return { ...dividido, totalFound: elements.length, source: 'openstreetmap', fallback: false };
 }
 
 async function searchPlaces(params) {
@@ -526,4 +725,6 @@ module.exports = {
   requireAdmin,
   searchPlaces,
   searchPlacesOSM,
+  erroBuscaAmigavel,
+  lerJsonSeguro,
 };

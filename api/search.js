@@ -4,7 +4,7 @@
 // Não há lista de exemplo aqui: a busca é grátis (OpenStreetMap,
 // sem chave). Se o OSM falhar, a rota devolve erro explícito em vez de
 // inventar leads. Nunca há leads falsos nesta rota.
-const { verifyKey, searchPlaces, supabaseErrorResponse } = require('./lib');
+const { verifyKey, searchPlaces, supabaseErrorResponse, erroBuscaAmigavel } = require('./lib');
 
 async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
@@ -28,7 +28,9 @@ async function handler(req, res) {
     return res.json({ ...result, searchedBy: keyRow.label || keyRow.type });
   } catch (e) {
     // Busca grátis (OpenStreetMap): falha aqui é da rede/OSM, não de chave paga.
-    return res.status(502).json({ error: `Falha na busca grátis (OpenStreetMap): ${e.message}` });
+    // NUNCA devolve o erro cru ("Unexpected token '<'...") para a tela do
+    // Pedro: erroBuscaAmigavel traduz para português simples.
+    return res.status(502).json({ error: erroBuscaAmigavel(e) });
   }
 }
 
