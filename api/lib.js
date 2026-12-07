@@ -70,8 +70,23 @@ function describeSupabaseError(e) {
 }
 
 // Corpo de resposta 500 com a mensagem REAL do Supabase, já higienizada.
+// EXCEÇÃO: erro de permissão (42501 / "permission denied") — o painel
+// do Admin e a tela de login mostravam o texto em inglês do banco, que
+// o Pedro não entende. Aqui ele vira português claro, com o comando
+// exato que libera as tabelas no SQL Editor do Supabase. Sem o GRANT,
+// criar/listar Keys de cliente e salvar status de leads não funcionam
+// (o login de admin continua funcionando pelo fallback da ADMIN_SEED_KEY).
+function mensagemPermissaoNegada() {
+  return 'Permissão negada no banco: as tabelas de Keys e leads ainda não liberaram acesso para a chave do servidor. No SQL Editor do Supabase, cole e aperte Run: GRANT ALL ON public.keys TO service_role; GRANT ALL ON public.leads TO service_role;';
+}
+
 function supabaseErrorResponse(e) {
   const d = describeSupabaseError(e);
+  if (isPermissionError(e)) {
+    const body = { error: mensagemPermissaoNegada() };
+    if (d.code) body.code = d.code;
+    return body;
+  }
   const parts = [d.message];
   if (d.details) parts.push(`Detalhes: ${d.details}`);
   if (d.hint) parts.push(`Dica: ${d.hint}`);
@@ -493,6 +508,7 @@ module.exports = {
   sanitizeErrorText,
   describeSupabaseError,
   supabaseErrorResponse,
+  mensagemPermissaoNegada,
   ensureAdminSeed,
   isPermissionError,
   isSupabaseUnavailable,

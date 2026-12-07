@@ -55,6 +55,10 @@ function adapt(handler) {
 // ensureAdminSeed() diretamente. A seed é idempotente e compartilhada
 // (api/lib.js), então rodar nos dois caminhos é seguro.
 app.use('/api', (req, res, next) => {
+  // /api/health é só um "estou vivo": não precisa da seed nem do
+  // Supabase — antes ele esperava a seed (e travava/registrava erro
+  // quando o banco falhava), deixando o health check lento.
+  if (req.path === '/health') return next();
   ensureAdminSeed().then((r) => {
     if (r && r.error) console.error('Seed da Key de admin falhou:', r.error);
     next();

@@ -45,3 +45,10 @@ alter table public.leads enable row level security;
 -- Sem políticas públicas: nenhuma leitura/escrita anônima é permitida.
 -- Se no futuro quiser acesso direto pelo frontend com a chave anon,
 -- crie políticas restritas e revise com cuidado antes de publicar.
+
+-- Permissões da chave do servidor (service_role): sem isto, o servidor
+-- recebe "permission denied for table keys" mesmo com a chave certa.
+-- O service_role ignora o RLS, mas ainda precisa do GRANT na tabela.
+grant all on table public.keys to service_role;
+grant all on table public.leads to service_role;
+grant all on all sequences in schema public to service_role;

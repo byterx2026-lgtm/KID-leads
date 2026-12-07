@@ -8,7 +8,7 @@
 // higienizada — nunca a mensagem genérica de "não configurado", que
 // escondia a causa real. Nenhuma credencial é devolvida na resposta.
 // A Key em si nunca é guardada no código; só no banco.
-const { verifyKey, isKeyExpired, daysRemaining, ensureAdminSeed, describeSupabaseError } = require('./lib');
+const { verifyKey, isKeyExpired, daysRemaining, ensureAdminSeed, supabaseErrorResponse } = require('./lib');
 
 async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
@@ -41,13 +41,7 @@ async function handler(req, res) {
     if (e && e.code === 'SUPABASE_NAO_CONFIGURADO') {
       return res.status(500).json({ error: 'Servidor de Keys não configurado. Configure SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY.' });
     }
-    const d = describeSupabaseError(e);
-    const parts = [d.message];
-    if (d.details) parts.push(`Detalhes: ${d.details}`);
-    if (d.hint) parts.push(`Dica: ${d.hint}`);
-    const body = { error: `Erro no Supabase: ${parts.join(' ')}` };
-    if (d.code) body.code = d.code;
-    return res.status(500).json(body);
+    return res.status(500).json(supabaseErrorResponse(e));
   }
 }
 

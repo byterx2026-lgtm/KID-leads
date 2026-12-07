@@ -8,7 +8,7 @@
 // A Key de admin inicial vem de ADMIN_SEED_KEY e é criada no servidor
 // (server.js) se ainda não existir nenhuma Key de admin — nunca no frontend.
 const crypto = require('crypto');
-const { getSupabase, requireAdmin, normalizarChave, expiresAtFromDays } = require('./lib');
+const { getSupabase, requireAdmin, normalizarChave, expiresAtFromDays, supabaseErrorResponse } = require('./lib');
 
 function generateKey() {
   return `KID-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
@@ -29,7 +29,7 @@ async function handler(req, res) {
 
   if (req.method === 'GET') {
     const { data, error } = await supabase.from('keys').select('id, key, type, label, active, expires_at, created_at').order('created_at', { ascending: false });
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return res.status(500).json(supabaseErrorResponse(error));
     return res.json({ keys: data });
   }
 
@@ -46,7 +46,7 @@ async function handler(req, res) {
       active: true,
       expires_at: expiresAtFromDays(dias),
     }).select().single();
-    if (error) return res.status(400).json({ error: error.message });
+    if (error) return res.status(400).json(supabaseErrorResponse(error));
     return res.status(201).json({ key: data });
   }
 
@@ -64,14 +64,14 @@ async function handler(req, res) {
       if (!Number.isInteger(dias) || dias < 1) return res.status(400).json({ error: 'renewDays deve ser um número inteiro maior que 0.' });
       // Renova a partir da maior data entre agora e a expiração atual.
       const { data: atual, error: erroAtual } = await supabase.from('keys').select('expires_at').eq('id', id).maybeSingle();
-      if (erroAtual) return res.status(400).json({ error: erroAtual.message });
+      if (erroAtual) return res.status(400).json(supabaseErrorResponse(erroAtual));
       if (!atual) return res.status(404).json({ error: 'Key não encontrada.' });
       const base = atual.expires_at ? Math.max(Date.now(), new Date(atual.expires_at).getTime()) : Date.now();
       atualizacao.expires_at = new Date(base + dias * 86400000).toISOString();
       atualizacao.active = true;
     }
     const { data, error } = await supabase.from('keys').update(atualizacao).eq('id', id).select().single();
-    if (error) return res.status(400).json({ error: error.message });
+    if (error) return res.status(400).json(supabaseErrorResponse(error));
     return res.json({ key: data });
   }
 
@@ -79,13 +79,15 @@ async function handler(req, res) {
     const { id } = req.query || {};
     if (!id) return res.status(400).json({ error: 'Informe id.' });
     // Proteção: não permitir excluir a última Key de admin ativa.
-    const { data: admins } = await supabase.from('keys').select('id').eq('type', 'admin').eq('active', true);
-    const { data: target } = await supabase.from('keys').select('type').eq('id', id).maybeSingle();
+    const { data: admins, error: erroAdmins } = await supabase.from('keys').select('id').eq('type', 'admin').eq('active', true);
+    if (erroAdmins) return res.status(400).json(supabaseErrorResponse(erroAdmins));
+    const { data: target, error: erroTarget } = await supabase.from('keys').select('type').eq('id', id).maybeSingle();
+    if (erroTarget) return res.status(400).json(supabaseErrorResponse(erroTarget));
     if (target?.type === 'admin' && (admins || []).length <= 1) {
       return res.status(400).json({ error: 'Não é possível excluir a última Key de administrador ativa. Crie outra Key de admin antes.' });
     }
     const { error } = await supabase.from('keys').delete().eq('id', id);
-    if (error) return res.status(400).json({ error: error.message });
+    if (error) return res.status(400).json(supabaseErrorResponse(error));
     return res.json({ ok: true });
   }
 
