@@ -1162,52 +1162,78 @@ async function searchPlacesOSM({ region, neighborhood, niche, quantity, radiusKm
     return `[out:json][timeout:20];\n(\n  ${clauses}\n);\nout center 150;`;
   }
 
-  // 1ª tentativa: caixa da cidade (bbox do Nominatim). 2ª: raio ao
-  // redor do centro. Sequencial, 20 s por espelho, até o prazo.
-  let data = null;
-  let totalElementos = 0;
   const areas = [];
   if (bbox) areas.push(`(${bbox.sul},${bbox.oeste},${bbox.norte},${bbox.leste})`);
   areas.push(`(around:${radiusM},${lat},${lon})`);
-  let ultimoErro = null;
-  for (const area of areas) {
-    if (Date.now() > prazoOverpass) break;
-    try {
-      const r = await consultarOverpassSequencial(montarQuery(area), 20000, prazoOverpass);
-      data = r.json;
-      totalElementos = (data.elements || []).length;
-      break;
-    } catch (e) {
-      ultimoErro = e;
-      console.log(`Overpass falhou para a área ${area}:`, String(e.message || e));
+
+  // Tenta o Overpass nas áreas (bbox da cidade, depois raio), espelhos
+  // sequenciais, 20 s cada, até o prazo dado. Devolve
+  // { data, totalElementos } ou null se todos os espelhos falharem.
+  async function tentarOverpass(prazoMs) {
+    let ultimoErro = null;
+    for (const area of areas) {
+      if (Date.now() > prazoMs) break;
+      try {
+        const r = await consultarOverpassSequencial(montarQuery(area), 20000, prazoMs);
+        return { data: r.json, totalElementos: (r.json.elements || []).length };
+      } catch (e) {
+        ultimoErro = e;
+        console.log(`Overpass falhou para a área ${area}:`, String(e.message || e));
+      }
     }
+    if (ultimoErro) console.log('Overpass falhou em todas as áreas. Último erro:', String(ultimoErro.message || ultimoErro));
+    return null;
   }
-  if (!data) {
-    // Todos os espelhos falharam nas áreas: cai no fallback por nome.
-    console.log('Overpass falhou, usando fallback por nome. Último erro:', String((ultimoErro && ultimoErro.message) || ultimoErro));
-    return fallbackPorNome();
-  }
-  const elements = data.elements || [];
-  const itens = elements.map((el) => {
-    const tags = el.tags || {};
-    return {
-      name: tags.name || '',
-      address: [tags['addr:street'], tags['addr:housenumber'], tags['addr:suburb'] || tags['addr:neighbourhood']].filter(Boolean).join(', ') || region,
-      rawPhone: tags['contact:phone'] || tags.phone || tags['contact:mobile'] || '',
-      // Site: website, contact:website, link de cardápio (website:menu)
-      // e url — qualquer um deles com site de verdade ou plataforma de
-      // pedidos marca o comércio como com-site (ver leadDeTags).
-      website: tags.website || tags['contact:website'] || tags['website:menu'] || tags['contact:website:menu'] || tags.url || '',
-    };
-  }).filter((it) => it.name);
-  const dividido = dividirPorTelefone(itens, region, neighborhood, wanted);
-  // Leads com celular do mapa primeiro; sem-telefone (sem site) são
+
+  // Processa os elementos do Overpass (lista completa do nicho):
+  // leads com celular do mapa primeiro; sem-telefone (sem site) são
   // enriquecidos pela busca na web. REGRA DURA mantida: a resposta só
   // leva leads sem site e com WhatsApp.
-  return mesclarComEnriquecidos(
-    dividido.leads, dividido.noPhone, totalElementos,
-    'openstreetmap', false, '',
-  );
+  function processarElementos(data, totalElementos) {
+    const elements = data.elements || [];
+    const itens = elements.map((el) => {
+      const tags = el.tags || {};
+      return {
+        name: tags.name || '',
+        address: [tags['addr:street'], tags['addr:housenumber'], tags['addr:suburb'] || tags['addr:neighbourhood']].filter(Boolean).join(', ') || region,
+        rawPhone: tags['contact:phone'] || tags.phone || tags['contact:mobile'] || '',
+        // Site: website, contact:website, link de cardápio (website:menu)
+        // e url — qualquer um deles com site de verdade ou plataforma de
+        // pedidos marca o comércio como com-site (ver leadDeTags).
+        website: tags.website || tags['contact:website'] || tags['website:menu'] || tags['contact:website:menu'] || tags.url || '',
+      };
+    }).filter((it) => it.name);
+    const dividido = dividirPorTelefone(itens, region, neighborhood, wanted);
+    return mesclarComEnriquecidos(
+      dividido.leads, dividido.noPhone, totalElementos,
+      'openstreetmap', false, '',
+    );
+  }
+
+  // 1ª tentativa: caixa da cidade (bbox do Nominatim). 2ª: raio ao
+  // redor do centro. Sequencial, 20 s por espelho, até o prazo.
+  const tentativa = await tentarOverpass(prazoOverpass);
+  if (tentativa) return processarElementos(tentativa.data, tentativa.totalElementos);
+
+  // Todos os espelhos falharam nas áreas: cai no fallback por nome.
+  console.log('Overpass falhou, usando fallback por nome.');
+  const resultadoFallback = await fallbackPorNome();
+  if (resultadoFallback.leads && resultadoFallback.leads.length) return resultadoFallback;
+
+  // RETRY AUTOMÁTICO (grátis, sem Google Places): o Overpass falhou
+  // em todos os espelhos E o fallback por nome também não trouxe
+  // nenhum lead válido — os espelhos podem ter voltado nesse
+  // meio-tempo (eles caem e voltam o dia todo). Espera ~8 s e tenta o
+  // Overpass MAIS UMA VEZ, só uma rodada (espelhos sequenciais, 20 s
+  // cada, teto de 40 s). Se também falhar / voltar sem leads, devolve
+  // a mensagem honesta de lista vazia do fallback. Exatamente 1
+  // rodada de retry — nunca repete em loop.
+  console.log('Fallback sem leads válidos — esperando 8 s e tentando o Overpass mais uma vez...');
+  await esperar(8000);
+  const prazoRetry = Date.now() + 40000;
+  const retry = await tentarOverpass(prazoRetry);
+  if (retry) return processarElementos(retry.data, retry.totalElementos);
+  return resultadoFallback;
 }
 
 async function searchPlaces(params) {
