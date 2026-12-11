@@ -563,7 +563,8 @@ el("botao-criar-chave").addEventListener("click", async function () {
 // Plataformas de pedido / cardápio: contam como "com site" e são excluídas dos leads.
 var PLATAFORMAS = [
   "ifood.com.br", "pedir.delivery", "menudino.com", "whatsmenu.com.br",
-  "instadelivery.com.br", "goomer.app", "deliverymuch.com.br", "aiqfome.com.br"
+  "instadelivery.com.br", "goomer.app", "deliverymuch.com.br", "aiqfome.com.br",
+  "cardapioweb.com.br"
 ];
 
 // ---------- Telefone: só celular brasileiro ----------
@@ -611,7 +612,9 @@ function celularDasEtiquetas(tags) {
   return telefonesDasEtiquetas(tags).celular;
 }
 function siteDasEtiquetas(tags) {
-  return tags.website || tags["contact:website"] || tags.url || "";
+  // Site, link de cardápio (website:menu — página de pedidos conta
+  // como site) e url genérica do mapa.
+  return tags.website || tags["contact:website"] || tags["website:menu"] || tags["contact:website:menu"] || tags.url || "";
 }
 function redesDasEtiquetas(tags) {
   var redes = [];
@@ -723,7 +726,25 @@ function ehPlataformaOuSite(site) {
   for (var i = 0; i < PLATAFORMAS.length; i++) {
     if (s.indexOf(PLATAFORMAS[i]) !== -1) return { temSite: true, plataforma: PLATAFORMAS[i] };
   }
+  // Link que é só rede social (Instagram, Facebook etc.) NÃO é site
+  // próprio — rede social sem site continua sendo lead.
+  var partes = s.split(/[;,]/).map(function (p) { return p.trim(); }).filter(Boolean);
+  var soRedeSocial = partes.length > 0 && partes.every(function (p) {
+    return p.indexOf("instagram.com") !== -1 || p.indexOf("facebook.com") !== -1 || p.indexOf("fb.com") !== -1
+      || p.indexOf("twitter.com") !== -1 || p.indexOf("tiktok.com") !== -1 || p.indexOf("wa.me") !== -1 || p.indexOf("linktr.ee") !== -1;
+  });
+  if (soRedeSocial) return { temSite: false, plataforma: "" };
   return { temSite: true, plataforma: "" };
+}
+// Leads reprovados à mão (telefone do mapa não confere / sem
+// verificação): nunca aparecem como lead, nem na conferência por
+// nome. Mesmo motivo do servidor (api/lib.js) — manter sincronizado.
+var NOMES_BLOQUEADOS = ["x do gaucho", "assado s tres rios"];
+function nomeBloqueado(nome) {
+  var n = String(nome || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+  if (!n) return false;
+  return NOMES_BLOQUEADOS.some(function (b) { return n === b || n.indexOf(b) !== -1 || b.indexOf(n) !== -1; });
 }
 function enderecoDoLocal(tags) {
   var partes = [];
@@ -1784,7 +1805,9 @@ async function conferirPeloNome() {
     // REGRA DURA (mesma da busca): só mostra o comércio como lead se
     // ele NÃO tem site E TEM celular/WhatsApp no mapa. Se tem site ou
     // não tem celular, mostra só o aviso em texto, sem card de lead.
-    var validos = achados.filter(function (l) { return l.celular && !l.temSite && !l.plataforma; });
+    // Nomes bloqueados (telefone não confere / sem verificação) nunca
+    // aparecem como lead, mesmo que o mapa traga celular.
+    var validos = achados.filter(function (l) { return l.celular && !l.temSite && !l.plataforma && !nomeBloqueado(l.nome); });
     if (!achados.length) {
       var p = document.createElement("p");
       p.className = "texto-mudo";

@@ -14,6 +14,8 @@ const ORDERING_PLATFORMS = [
   { name: 'Goomer', domains: ['goomer.app', 'goomer.com.br'] },
   { name: 'Delivery Much', domains: ['deliverymuch.com.br'] },
   { name: 'aiqfome', domains: ['aiqfome.com.br'] },
+  // CardápioWeb: link de cardápio/pedidos — conta como site e é excluído.
+  { name: 'CardápioWeb', domains: ['cardapioweb.com.br'] },
 ];
 
 // URL correta do projeto Supabase "KID leads" (endpoint público, NÃO é
@@ -174,6 +176,64 @@ function detectOrderingPlatform(website) {
     if (p.domains.some((d) => lower.includes(d))) return p.name;
   }
   return '';
+}
+
+// Uma URL que é só perfil de rede social (Instagram, Facebook,
+// TikTok, link de WhatsApp, Linktree) NÃO é site próprio — é rede
+// social, e rede social sem site continua sendo lead. Só é site de
+// verdade uma URL que não é rede social nem plataforma de pedidos.
+function ehUrlRedeSocial(url) {
+  const u = String(url || '').toLowerCase();
+  return u.includes('instagram.com') || u.includes('facebook.com') || u.includes('fb.com')
+    || u.includes('twitter.com') || u.includes('x.com') || u.includes('tiktok.com')
+    || u.includes('wa.me') || u.includes('linktr.ee');
+}
+
+// Analisa o campo de site do mapa (pode ter várias URLs separadas
+// por ";" ou ","): tem site se alguma parte for site de verdade ou
+// plataforma de pedidos. Rede social sozinha não conta como site.
+function analisarSite(website) {
+  const partes = String(website || '').split(/[;,]/).map((s) => s.trim()).filter(Boolean);
+  let platform = '';
+  let siteReal = '';
+  for (const p of partes) {
+    const plat = detectOrderingPlatform(p);
+    if (plat) { platform = plat; continue; }
+    if (ehUrlRedeSocial(p)) continue;
+    if (p) siteReal = siteReal || p;
+  }
+  return { hasSite: Boolean(siteReal) || Boolean(platform), platform, siteReal: siteReal || null };
+}
+
+// --- Lista de bloqueio: leads que NÃO podem aparecer ---
+// Nomes verificados à mão e reprovados — o telefone do mapa não
+// confere ou o comércio não foi achado em lugar nenhum. O mapa
+// (OSM) continua devolvendo esses registros, então o bloqueio é
+// aqui, em código: nenhum deles vira lead, por nenhuma origem
+// (mapa, web ou fallback por nome). Para desbloquear um nome,
+// confirme o número real do negócio e apague a linha.
+// - X do Gaúcho: o celular do mapa (+55 47 99140-5107) não confere —
+//   na web o comércio aparece com outro endereço (Rua Canelinha) e
+//   só o fixo 47 3278-1031. Não usar esse celular.
+// - Assado's Três Rios: não foi achado em mapa nem na web — sem
+//   verificação, não usar.
+const LEADS_BLOQUEADOS = [
+  { nome: "X do Gaúcho", motivo: 'telefone do mapa não confere (só fixo 47 3278-1031 na web)' },
+  { nome: "Assado's Três Rios", motivo: 'comércio não encontrado em mapa nem na web' },
+];
+
+function normalizarNome(nome) {
+  return String(nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function leadBloqueado(nome) {
+  const n = normalizarNome(nome);
+  if (!n) return false;
+  return LEADS_BLOQUEADOS.some((b) => {
+    const alvo = normalizarNome(b.nome);
+    return n === alvo || n.includes(alvo) || alvo.includes(n);
+  });
 }
 
 function normalizePhone(displayPhone, e164Phone) {
@@ -577,7 +637,9 @@ function erroBuscaAmigavel(e) {
 function telefoneDeExtratags(extratags) {
   const t = extratags || {};
   const raw = t['contact:phone'] || t.phone || t['contact:mobile'] || t.telephone || t['contact:telephone'] || '';
-  const website = t.website || t['contact:website'] || '';
+  // Site: website, contact:website, link de cardápio (website:menu —
+  // página de pedidos conta como site) e url genérica do OSM.
+  const website = t.website || t['contact:website'] || t['website:menu'] || t['contact:website:menu'] || t.url || '';
   return { rawPhone: String(raw || ''), website: String(website || '') };
 }
 
@@ -586,8 +648,12 @@ function leadDeTags({ name, address, rawPhone, phone, displayPhone, website, reg
   // montado { phone, displayPhone } (2ª passada do fallback).
   const firstPhone = String(rawPhone || displayPhone || phone || '').split(';')[0].trim();
   const { display, e164 } = normalizePhone(firstPhone, '');
-  const platform = detectOrderingPlatform(website);
-  const hasSite = Boolean(website) || Boolean(platform);
+  // Site de verdade ou plataforma de pedidos (analisarSite): link de
+  // cardápio e URL de rede social sozinha NÃO contam igual — rede
+  // social sem site continua sendo lead.
+  const analise = analisarSite(website);
+  const hasSite = analise.hasSite;
+  const platform = analise.platform;
   return {
     name,
     address: address || region,
@@ -595,7 +661,7 @@ function leadDeTags({ name, address, rawPhone, phone, displayPhone, website, reg
     phone: e164 || '',
     displayPhone: display || '',
     rating: null,
-    website: website || null,
+    website: analise.siteReal,
     orderingPlatform: platform || null,
     hasSite,
     status: 'Novo',
@@ -610,7 +676,7 @@ function leadDeTags({ name, address, rawPhone, phone, displayPhone, website, reg
 const MSG_NENHUM_LEAD = 'Nenhum lead sem site e com WhatsApp encontrado nesta busca – tente outro nicho, bairro ou raio maior';
 
 function somenteLeadsValidos(resultado) {
-  const leads = (resultado.leads || []).filter((l) => l && !l.hasSite && l.phone && isMobileBrazilian(l.displayPhone, l.phone));
+  const leads = (resultado.leads || []).filter((l) => l && !l.hasSite && l.phone && isMobileBrazilian(l.displayPhone, l.phone) && !leadBloqueado(l.name));
   return {
     leads,
     excluded: [],
@@ -636,6 +702,9 @@ function dividirPorTelefone(itens, region, neighborhood, wanted) {
   for (const it of itens || []) {
     const lead = leadDeTags({ ...it, region, neighborhood });
     if (!lead.name) continue;
+    // Bloqueados (telefone não confere / sem verificação): nunca
+    // viram lead, nem candidato a enriquecimento.
+    if (leadBloqueado(lead.name)) continue;
     const chave = `${lead.name.toLowerCase()}|${lead.phone || lead.address}`;
     if (seen.has(chave)) continue;
     seen.add(chave);
@@ -880,6 +949,7 @@ async function buscarTelefoneNumaFonte(nome, regiao, fonte, prazoMs, comAspas) {
     if (Date.now() > prazoMs) return null;
     const blocos = blocosDeResultados(html, fonte);
     const cidade = String(regiao || '').split(',')[0].trim();
+    const cidadeNorm = semAcento(cidade).toLowerCase().trim();
     if (!blocos.length) {
       // Página sem blocos reconhecíveis: reserva pelo texto inteiro.
       return telefoneNaPagina(textoPlanoDeHtml(html), nome, cidade);
@@ -890,6 +960,13 @@ async function buscarTelefoneNumaFonte(nome, regiao, fonte, prazoMs, comAspas) {
       const titulo = tituloDoBloco(bloco, fonte);
       const pontos = pontuarBloco(texto, titulo, nome, cidade);
       if (!pontos) continue;
+      // REGRA ANTI-TELEFONE-ERRADO: o telefone só vale se a CIDADE da
+      // busca aparece no mesmo bloco do resultado. Sem isso, um
+      // comércio com o mesmo nome em outra cidade (ex.: "Rei do
+      // Pastel" no RJ, DDD 22) emprestava o número dele para o de
+      // Joinville. Bloco sem a cidade = telefone de outro lugar.
+      const textoNorm = semAcento(texto).toLowerCase();
+      if (!cidadeNorm || cidadeNorm.length < 3 || !textoNorm.includes(cidadeNorm)) continue;
       for (const fone of extrairCelulares(texto)) {
         candidatos.push({ ...fone, pontos });
       }
@@ -935,7 +1012,7 @@ async function buscarTelefoneNaWeb(nome, regiao, prazoMs) {
 // candidato que ganha telefone vira um lead com origemTelefone 'web'.
 // Quem não ganha telefone é descartado (não entra na resposta).
 async function enriquecerViaWeb(candidatos, regiao, wanted, prazoMs) {
-  const alvos = (candidatos || []).filter((c) => c && !c.hasSite).slice(0, wanted);
+  const alvos = (candidatos || []).filter((c) => c && !c.hasSite && !leadBloqueado(c.name)).slice(0, wanted);
   const resultados = [];
   const CONCORRENCIA = 4;
   for (let i = 0; i < alvos.length; i += CONCORRENCIA) {
@@ -1117,7 +1194,10 @@ async function searchPlacesOSM({ region, neighborhood, niche, quantity, radiusKm
       name: tags.name || '',
       address: [tags['addr:street'], tags['addr:housenumber'], tags['addr:suburb'] || tags['addr:neighbourhood']].filter(Boolean).join(', ') || region,
       rawPhone: tags['contact:phone'] || tags.phone || tags['contact:mobile'] || '',
-      website: tags.website || tags['contact:website'] || '',
+      // Site: website, contact:website, link de cardápio (website:menu)
+      // e url — qualquer um deles com site de verdade ou plataforma de
+      // pedidos marca o comércio como com-site (ver leadDeTags).
+      website: tags.website || tags['contact:website'] || tags['website:menu'] || tags['contact:website:menu'] || tags.url || '',
     };
   }).filter((it) => it.name);
   const dividido = dividirPorTelefone(itens, region, neighborhood, wanted);
@@ -1169,6 +1249,8 @@ module.exports = {
   enriquecerViaWeb,
   extrairCelulares,
   tokenDistintivo,
+  analisarSite,
+  leadBloqueado,
   consultarOverpassSequencial,
   blocosDeResultados,
   pontuarBloco,
