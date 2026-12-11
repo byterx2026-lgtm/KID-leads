@@ -1,8 +1,9 @@
 // POST /api/search
 // Corpo: { key, region, neighborhood, niche, quantity, radiusKm }
 // A Key é validada no Supabase antes de qualquer busca.
-// Não há lista de exemplo aqui: a busca é grátis (OpenStreetMap,
-// sem chave). Se o OSM falhar, a rota devolve erro explícito em vez de
+// Não há lista de exemplo aqui: a busca é grátis (TomTom quando
+// TOMTOM_API_KEY existe, senão OpenStreetMap — sem Google Places).
+// Se o provedor falhar, a rota devolve erro explícito em vez de
 // inventar leads. Nunca há leads falsos nesta rota.
 const { verifyKey, searchPlaces, supabaseErrorResponse, erroBuscaAmigavel, isMobileBrazilian } = require('./lib');
 

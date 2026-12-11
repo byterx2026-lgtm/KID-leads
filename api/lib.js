@@ -1,6 +1,7 @@
 // Biblioteca compartilhada pelas rotas /api/*
 // Não contém nenhuma chave real. Todas as credenciais vêm de variáveis de ambiente.
-// Busca 100% OpenStreetMap (grátis). Não há código de Google Places aqui.
+// Busca grátis: TomTom (quando TOMTOM_API_KEY existe) ou OpenStreetMap.
+// Não há código de Google Places aqui.
 
 const crypto = require('crypto');
 const { createClient } = require('@supabase/supabase-js');
@@ -516,6 +517,9 @@ async function requireAdmin(req, res) {
 }
 
 // Busca grátis: OpenStreetMap + busca na web (grátis, sem chave).
+// Provedor primário é o TomTom (ver searchPlacesTomTom abaixo), quando
+// TOMTOM_API_KEY está em variável de ambiente — sem a chave, a busca
+// continua 100% OpenStreetMap, como antes.
 // O OSM sozinho tem poucos comércios com celular cadastrado em
 // Joinville (numa lista completa de ~166 comércios, só 6 tinham
 // celular no mapa) — por isso a lista ficava vazia. Agora a busca
@@ -1079,15 +1083,19 @@ async function consultarOverpassSequencial(query, tempoMs, prazoMs) {
   throw ultimoErro || new Error('OVERPASS_FALHOU');
 }
 
-async function searchPlacesOSM({ region, neighborhood, niche, quantity, radiusKm }) {
+async function searchPlacesOSM({ region, neighborhood, niche, quantity, radiusKm }, opts) {
   const nicho = niche === 'loja_roupas' ? 'loja' : niche; // normaliza para o filtro do v2
   const place = [neighborhood, region].filter(Boolean).join(', ');
   const wanted = Math.min(Math.max(parseInt(quantity, 10) || 10, 1), 50);
   const inicio = Date.now();
   // Prazos internos (a Function da Vercel morre perto de 60 s):
   // Overpass até ~40 s, enriquecimento web até ~52 s no total.
-  const prazoOverpass = inicio + 40000;
-  const prazoWeb = inicio + 52000;
+  // opts.prazoGlobal (timestamp absoluto, passado pelo dispatcher
+  // quando o TomTom já gastou tempo antes): os prazos são cortados
+  // para caber no que sobrou — sem ele, valem os prazos normais.
+  const prazoGlobal = (opts && opts.prazoGlobal) || Infinity;
+  const prazoOverpass = Math.min(inicio + 40000, prazoGlobal - 12000);
+  const prazoWeb = Math.min(inicio + 52000, prazoGlobal);
 
   // Monta um lead enriquecido via web a partir de um candidato
   // sem-telefone, marcando a origem do telefone.
@@ -1228,16 +1236,112 @@ async function searchPlacesOSM({ region, neighborhood, niche, quantity, radiusKm
   // cada, teto de 40 s). Se também falhar / voltar sem leads, devolve
   // a mensagem honesta de lista vazia do fallback. Exatamente 1
   // rodada de retry — nunca repete em loop.
+  // Sem tempo no prazo global (o TomTom já gastou parte dos ~60 s da
+  // Function), pula o retry e devolve o fallback.
+  if (Date.now() + 8000 > prazoGlobal - 5000) {
+    console.log('Sem tempo para o retry automático — devolvendo o fallback.');
+    return resultadoFallback;
+  }
   console.log('Fallback sem leads válidos — esperando 8 s e tentando o Overpass mais uma vez...');
   await esperar(8000);
-  const prazoRetry = Date.now() + 40000;
+  const prazoRetry = Math.min(Date.now() + 40000, prazoGlobal);
   const retry = await tentarOverpass(prazoRetry);
   if (retry) return processarElementos(retry.data, retry.totalElementos);
   return resultadoFallback;
 }
 
+// --- TomTom Search API (grátis, sem cartão) ---
+// Provedor PRIMÁRIO quando TOMTOM_API_KEY está em variável de ambiente
+// (Vercel). Plano grátis: 2.500 requisições/dia, sem cartão. Sem a
+// chave, a busca continua 100% OpenStreetMap, como antes — nada muda.
+// Endpoint (docs oficiais da TomTom, Fuzzy Search, versão 2):
+// GET https://api.tomtom.com/search/2/search/{query}.json
+//   ?key=...&countrySet=BR&idxSet=POI&lat=..&lon=..&radius=..&limit=..&language=pt-BR
+// Resposta: results[] com type "POI", poi: { name, phone, url, categories },
+// address: { freeformAddress }, position: { lat, lon }.
+// A mesma REGRA DURA do OSM vale aqui: só vira lead quem não tem site
+// de verdade (analisarSite: rede social sozinha não é site; plataforma
+// de pedidos conta como site) e tem celular brasileiro válido
+// (isMobileBrazilian — fixo do TomTom é descartado). Nomes bloqueados
+// (X do Gaúcho, Assado's Três Rios) nunca aparecem, por nenhuma origem.
+// Sem telefone no TomTom, o candidato (sem site) é enriquecido pela
+// busca na web, igual ao OSM. Se o TomTom falhar ou não trouxer nenhum
+// lead válido, a busca cai para o OpenStreetMap (searchPlacesOSM).
+// A geocodificação da região reusa o Nominatim (grátis), igual ao OSM.
+const TOMTOM_BASE = 'https://api.tomtom.com/search/2/search';
+
+function chaveTomTom() {
+  return String(process.env.TOMTOM_API_KEY || '').trim();
+}
+
+function provedorBusca() {
+  return chaveTomTom() ? 'tomtom' : 'openstreetmap';
+}
+
+async function searchPlacesTomTom({ region, neighborhood, niche, quantity, radiusKm }, inicioGlobal) {
+  const key = chaveTomTom();
+  if (!key) return null;
+  const wanted = Math.min(Math.max(parseInt(quantity, 10) || 10, 1), 50);
+  const inicio = inicioGlobal || Date.now();
+  // Prazo curto desta fase: geocodificação + TomTom + enriquecimento
+  // web cabem em ~20 s, para sobrar tempo do fallback OSM dentro dos
+  // ~60 s da Function da Vercel.
+  const prazoWeb = inicio + 20000;
+  const place = [neighborhood, region].filter(Boolean).join(', ');
+  const geo = await geocodeOSM(place);
+  const radiusM = Math.min(Math.max((parseInt(radiusKm, 10) || 10) * 1000, 1000), 50000);
+  const rotulo = NICHE_LABELS[niche] || NICHE_LABELS.outro;
+  const url = `${TOMTOM_BASE}/${encodeURIComponent(rotulo)}.json?key=${encodeURIComponent(key)}&countrySet=BR&idxSet=POI&lat=${geo.lat}&lon=${geo.lon}&radius=${radiusM}&limit=100&language=pt-BR`;
+  const res = await fetchComTempo(url, {}, 15000);
+  if (!res.ok) throw new Error(`TOMTOM_ERRO_${res.status}`);
+  const json = await lerJsonSeguro(res);
+  const results = (json && Array.isArray(json.results)) ? json.results : [];
+  const itens = results
+    .filter((r) => r && r.type === 'POI' && r.poi && r.poi.name)
+    .map((r) => ({
+      name: String(r.poi.name || '').trim(),
+      address: (r.address && r.address.freeformAddress) || region,
+      rawPhone: r.poi.phone || '',
+      website: r.poi.url || '',
+    }))
+    .filter((it) => it.name);
+  const dividido = dividirPorTelefone(itens, region, neighborhood, wanted);
+  const validos = (dividido.leads || []).filter((l) => l && !l.hasSite && l.phone && isMobileBrazilian(l.displayPhone, l.phone));
+  validos.forEach((l) => { l.origemTelefone = 'tomtom'; });
+  let enriquecidos = [];
+  const falta = wanted - validos.length;
+  if (falta > 0 && (dividido.noPhone || []).length) {
+    enriquecidos = await enriquecerViaWeb(dividido.noPhone, region, falta, prazoWeb);
+    enriquecidos.forEach((l) => { l.origemTelefone = l.origemTelefone || 'tomtom'; });
+  }
+  const vistos = new Set(validos.map((l) => l.name.toLowerCase()));
+  const todos = validos.concat(enriquecidos.filter((l) => !vistos.has(l.name.toLowerCase())));
+  return somenteLeadsValidos({
+    leads: todos.slice(0, wanted),
+    totalFound: itens.length,
+    enriquecidosWeb: enriquecidos.length,
+    source: 'tomtom',
+    fallback: false,
+    aviso: '',
+  });
+}
+
 async function searchPlaces(params) {
-  return searchPlacesOSM(params);
+  const inicioGlobal = Date.now();
+  const prazoGlobal = inicioGlobal + 55000;
+  // TomTom primeiro quando a chave existe (grátis, 2.500/dia, sem
+  // cartão). Sem lead válido ou com erro, cai para o OpenStreetMap
+  // com o tempo que sobrou dentro dos ~60 s da Function.
+  if (chaveTomTom()) {
+    try {
+      const r = await searchPlacesTomTom(params, inicioGlobal);
+      if (r && r.leads && r.leads.length) return r;
+      console.log('TomTom sem leads válidos — caindo para o OpenStreetMap.');
+    } catch (e) {
+      console.log('TomTom falhou, usando OpenStreetMap:', String(e.message || e));
+    }
+  }
+  return searchPlacesOSM(params, { prazoGlobal });
 }
 
 module.exports = {
@@ -1264,6 +1368,9 @@ module.exports = {
   requireAdmin,
   searchPlaces,
   searchPlacesOSM,
+  searchPlacesTomTom,
+  provedorBusca,
+  chaveTomTom,
   erroBuscaAmigavel,
   lerJsonSeguro,
   gerarChaveEstateless,

@@ -23,7 +23,7 @@
 const fs = require('fs');
 const path = require('path');
 const express = require('express');
-const { ensureAdminSeed } = require('./api/lib');
+const { ensureAdminSeed, provedorBusca } = require('./api/lib');
 const auth = require('./api/auth');
 const search = require('./api/search');
 const keys = require('./api/keys');
@@ -75,7 +75,7 @@ app.get('/api/leads', adapt(leads));
 app.post('/api/leads', adapt(leads));
 app.get('/api/health', (req, res) => res.json({
   ok: true,
-  searchProvider: 'openstreetmap',
+  searchProvider: provedorBusca(),
   supabaseConfigured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY),
 }));
 
